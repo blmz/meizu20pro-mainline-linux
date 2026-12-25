@@ -38,6 +38,7 @@ meizu20pro-mainline-linux/
 │   └── LICENSE                                           # 上游 Mu-Silicium 许可证
 ├── rootfs/
 │   ├── etc/phosh/phoc.ini                                # 2x 手机桌面缩放配置
+│   ├── etc/systemd/logind.conf.d/m2391-powerkey.conf     # 短按电源键防误关机（交由 Phosh 控屏）
 │   └── etc/systemd/system/m2391-phosh.service            # Freedreno GPU 加速桌面服务
 ├── scripts/
 │   └── extract-firmware.sh                               # 从用户自己的 vendor.img 只读提取固件

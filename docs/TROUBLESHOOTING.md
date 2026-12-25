@@ -45,3 +45,14 @@
 
 - **根因**：向 rootfs 解包包含顶层 `lib/` 的 tar 包，覆盖了 Debian 13 的 `/lib -> usr/lib` 符号链接。
 - **修复**：一切固件和库文件始终放入 `usr/lib/`，打包叠加层前检查不含顶层 `bin/`、`lib/`、`sbin/`。
+
+## 8. 多次重启后自动回落 A 槽 / 卡 Logo 循环
+
+- **现象**：在 B 槽运行正常，但重启数次后突然卡 Logo 或自动跳回 A 槽 Recovery，Fastboot 显示 `slot-unbootable:b:yes`、`slot-successful:b:no`。
+- **根因**：Linux 侧默认未向高通 GPT 写入“当前槽位启动成功”（`successful=1`），ABL 每次启动都会扣减 `slot-retry-count:b`（初始 7），耗尽或异常掉电后回退 A 槽。
+- **修复**：安装并启用 Debian 自带的 `qbootctl`（`sudo apt install qbootctl && sudo systemctl enable --now qbootctl.service`），确认 `boot_b` 被标记为 `successful=1`。若已被切回 A 槽，在 Fastboot 中执行 `fastboot set_active b`（必要时重刷 `boot_b` / `recovery_b`）后再启动并执行 `qbootctl -m`。
+
+## 9. 短按电源键直接关机
+
+- **根因**：Debian 默认 `systemd-logind` 配置为 `HandlePowerKey=poweroff`。
+- **修复**：部署 `rootfs/etc/systemd/logind.conf.d/m2391-powerkey.conf`（`HandlePowerKey=ignore` + `HandlePowerKeyLongPress=poweroff`），执行 `sudo systemctl reload systemd-logind`，将短按交由 Phosh 桌面管理熄屏/亮屏，长按才真正关机。

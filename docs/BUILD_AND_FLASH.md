@@ -77,6 +77,14 @@ fastboot reboot
    sudo systemctl enable --now m2391-phosh.service
    ```
 
+6. 部署电源键行为（防止短按电源键直接关机）：将 `rootfs/etc/systemd/system/...` 与 `rootfs/etc/systemd/logind.conf.d/m2391-powerkey.conf` 放到 `/etc/systemd/logind.conf.d/`，并执行 `sudo systemctl reload systemd-logind`。
+7. **标记 B 槽启动成功（强烈建议！）**：避免高通 A/B 重试计数耗尽后自动回落到 A 槽：
+   ```bash
+   sudo apt install qbootctl
+   sudo systemctl enable --now qbootctl.service
+   # 确认输出：SLOT _b: Marked boot successful
+   ```
+
 ## 5. 退回原系统 / Rollback to Slot A
 
 ```bash
