@@ -19,7 +19,9 @@ Tested on **Meizu 20 Pro (`m2391`, SM8550 / Kalama)** running `Linux 7.4.0+` + `
 | Thermals | 37 thermal zones | ✅ | ~22–24°C idle with GPU-accelerated Phosh |
 | Containers | cgroups v2, namespaces, `dockerd` | ✅ | Docker `26.1.5` verified |
 | Audio | `/dev/snd/timer` only | 🚧 | Speakers/mic/WCD codec not yet enabled |
-| Camera / ISP | `&camss` disabled | 🚧 | Not yet enabled |
+| Cameras (Main + Front) | `qcom-camss` + `s5kgn5sp` + `s5kgd2sp03` | ✅ | Real RAW10 captures verified on `S5KGN5SP` (`4080×3060`, C-PHY 3-trio) & `S5KGD2SP03` (`3264×2448`, D-PHY 4-lane); dual `SY7808` flash LEDs registered |
+| Cameras (Aux 2× `JN1`) | `s5kjn1` | 🚧 | Ultrawide/tele sensors not yet enabled |
+| Camera PMICs | `pm8008i` (`i2c15`) + `pm8008j` (`i2c_hub_8`) | ✅ | M2391-specific I2C buses and LDO voltage map verified against vendor dtbo |
 | Video Encode/Decode | `&iris` disabled | 🚧 | Not yet enabled |
 | Cellular / Modem / GPS | — | 🚧 | Not yet enabled |
 | Fingerprint / NFC / UWB | — | 🚧 | Not yet enabled |

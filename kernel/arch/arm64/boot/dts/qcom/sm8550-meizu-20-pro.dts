@@ -1558,7 +1558,10 @@
  * 相机注释桩（上方案由）与 stock merged entry9 为准。传感器节点待设备日
  * CCI 扫描；扫描轮 always-on 引导已撤（10-07 空转清剿），轨回按需上电。 */
 
-&i2c_hub_3 {
+&i2c_hub_8 {
+	clock-frequency = <400000>;
+	status = "okay";
+
 	status = "okay";
 
 	/*
@@ -1598,8 +1601,8 @@
 		regulators {
 			pm8008j_l1: ldo1 {
 				regulator-name = "pm8008j_l1";
-				regulator-min-microvolt = <1200000>;
-				regulator-max-microvolt = <1200000>;
+				regulator-min-microvolt = <1056000>;
+				regulator-max-microvolt = <1056000>;
 			};
 
 			pm8008j_l2: ldo2 {
@@ -1641,7 +1644,10 @@
 	};
 };
 
-&i2c_hub_2 {
+&i2c15 {
+	clock-frequency = <400000>;
+	status = "okay";
+
 	/*
 	 * front selfie fill light (stock FDT sy7808_1@63, hub_2 bus). The
 	 * shared EN line (tlmm 49) is claimed by whichever sy7808 probes
@@ -1688,8 +1694,8 @@
 
 			pm8008i_l3: ldo3 {
 				regulator-name = "pm8008i_l3";
-				regulator-min-microvolt = <2800000>;
-				regulator-max-microvolt = <2800000>;
+				regulator-min-microvolt = <2200000>;
+				regulator-max-microvolt = <2200000>;
 			};
 
 			pm8008i_l4: ldo4 {
@@ -1712,8 +1718,8 @@
 
 			pm8008i_l7: ldo7 {
 				regulator-name = "pm8008i_l7";
-				regulator-min-microvolt = <2200000>;
-				regulator-max-microvolt = <2200000>;
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
 			};
 		};
 	};
@@ -1737,6 +1743,7 @@
 	 */
 	s5k3p9sx: camera-sensor@2d {
 		compatible = "samsung,s5k3p9sx";
+		status = "disabled";
 		reg = <0x2d>;
 
 		/* Mounting truth (2026-11-27 round: rear wide camera) — driver
@@ -1770,7 +1777,7 @@
 				   -> zero CSI packets (2026-11-20 sweep round) */
 				clock-lanes = <7>;
 				data-lanes = <0 1 2 3>;
-				remote-endpoint = <&csiphy2_in>;
+				/* remote-endpoint = <&csiphy2_in>; (disabled m2381 sensor) */
 			};
 		};
 	};
@@ -1855,6 +1862,7 @@
 &cci1_i2c0 {
 	s5k5e9yx04: camera-sensor@10 {
 		compatible = "samsung,s5k5e9yx04";
+		status = "disabled";
 		reg = <0x10>;
 
 		orientation = <1>;	/* rear (yaw 180) */
@@ -1884,7 +1892,7 @@
 				   (3P9/GD2 family convention) */
 				clock-lanes = <7>;
 				data-lanes = <0 1>;
-				remote-endpoint = <&csiphy1_in>;
+				/* remote-endpoint = <&csiphy1_in>; (disabled m2381 sensor) */
 			};
 		};
 	};
@@ -1906,9 +1914,9 @@
 		assigned-clocks = <&camcc CAM_CC_MCLK4_CLK>;
 		assigned-clock-rates = <19200000>;
 
-		vddio-supply = <&pm8008j_l5>;
+		vddio-supply = <&pm8008i_l6>;
 		vddd-supply = <&pm8008i_l1>;
-		vdda-supply = <&pm8008i_l3>;
+		vdda-supply = <&pm8008i_l4>;
 
 		port {
 			s5kgd2sp03_ep: endpoint {
@@ -1967,7 +1975,7 @@
 
 		vddio-supply = <&pm8008i_l5>;
 		vddd-supply = <&pm8008i_l2>;
-		vdda-supply = <&pm8008i_l7>;
+		vdda-supply = <&pm8008i_l3>;
 		/* stock powerSetting 4th op (4,1,10) = cam_vaf rail (GN5 node
 		 * rgltr list vio/vdig/clk/vana/vaf; GD2 has no vaf) — probe
 		 * stayed bus-dead (full CCI scan, 3 attempts) without it */
@@ -2000,17 +2008,6 @@
 		#address-cells = <1>;
 		#size-cells = <0>;
 
-		/* 3P9 超广角 → CSIPHY2（stock csiphy-sd-index=2） */
-		port@2 {
-			reg = <2>;
-
-			csiphy2_in: endpoint {
-				clock-lanes = <7>;
-				data-lanes = <0 1 2 3>;
-				remote-endpoint = <&s5k3p9sx_ep>;
-			};
-		};
-
 	/* GD2 前摄 → CSIPHY4（stock csiphy-sd-index=4） */
 	port@4 {
 		reg = <4>;
@@ -2032,16 +2029,6 @@
 		};
 	};
 
-	/* 5E9 景深 → CSIPHY1（stock csiphy-sd-index=1，DPHY 2-lane） */
-	port@1 {
-		reg = <1>;
-
-		csiphy1_in: endpoint {
-			clock-lanes = <7>;
-			data-lanes = <0 1>;
-			remote-endpoint = <&s5k5e9yx04_ep>;
-		};
-	};
 };
 };
 
@@ -2508,15 +2495,15 @@
 };
 
 &camss {
-	status = "disabled";
+	status = "okay";
 };
 
 &cci0 {
-	status = "disabled";
+	status = "okay";
 };
 
 &cci1 {
-	status = "disabled";
+	status = "okay";
 };
 
 &i2c0 {
@@ -2528,7 +2515,7 @@
 };
 
 &i2c_hub_2 {
-	status = "disabled";
+	status = "okay";
 };
 
 &i2c_hub_3 {

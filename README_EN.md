@@ -19,7 +19,8 @@ Native mainline **Linux 7.4.0+** and **Debian 13 (trixie)** ARM64 bring-up for t
 | USB Networking | ✅ Working | USB NCM gadget (`usb0`) for direct SSH |
 | Battery / Thermals | ✅ Working | Charging/capacity reporting, ~22–24°C idle (~5% CPU for `phoc` on GPU) |
 | Dev Stack | ✅ Working | `Node.js 20`, `Python 3.13`, `Git`, `Docker 26`, `OpenSSH`, `Phosh 0.46` (`scale = 2`) |
-| Audio / Cellular / Camera / Fingerprint / Deep Suspend | 🚧 WIP | Contributions welcome! |
+| Cameras (Main + Front) | ✅ Working | **50MP Main `S5KGN5SP`** (C-PHY, `4080×3060`) & **32MP Front `S5KGD2SP03`** (D-PHY, `3264×2448`) + dual `SY7808` flash LEDs verified with real captured photos (2× `JN1` auxiliary rear sensors WIP) |
+| Audio / Cellular / Fingerprint / Deep Suspend | 🚧 WIP | Contributions welcome! |
 
 ## Key Fixes Highlight
 

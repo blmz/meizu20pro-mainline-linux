@@ -56,3 +56,10 @@
 
 - **根因**：Debian 默认 `systemd-logind` 配置为 `HandlePowerKey=poweroff`。
 - **修复**：部署 `rootfs/etc/systemd/logind.conf.d/m2391-powerkey.conf`（`HandlePowerKey=ignore` + `HandlePowerKeyLongPress=poweroff`），执行 `sudo systemctl reload systemd-logind`，将短按交由 Phosh 桌面管理熄屏/亮屏，长按才真正关机。
+
+## 10. 摄像头移植：M2391 与 M2381 的 PM8008 总线与电压差异
+
+- **根因 1（I2C 总线不同）**：M2381 将 `pm8008i`/`pm8008j` 与闪光灯接在 `i2c_hub_2`/`i2c_hub_3`，而 **M2391 官方 `dtbo-entry.9` 实际接在 `i2c15` (`0x89c000`) 与 `i2c_hub_8` (`0x9a0000`)**；挂错总线会报 `failed to read step rate: -6` 和 `sy7808: -ENXIO`。
+- **根因 2（LDO 电压映射不同）**：`pm8008i_l3` 在 M2391 上为 **`2.2V`（GN5 `VANA`）**，`pm8008i_l4` 为 **`2.8V`（GD2 `VANA`）**，`pm8008i_l6` 为 **`1.8V`（GD2 `VIO`）**，`pm8008i_l7` 为 **`2.8V`**，`pm8008j_l1` 为 **`1.056V`**。切勿直接沿用 M2381 映射！
+- **根因 3（`v4l2-async` 阻塞）**：必须从 `&camss/ports` 移除未启用的 `m2381` 端口（`port@1`/`port@2`）及对应 `remote-endpoint`，否则 `qcom-camss` 会一直等待从而不注册 `/dev/v4l-subdev*`。
+- **抓图格式**：`qcom-camss` RDI 输出打包 RAW10：`pRAA`（GD2 `3264×2448`）与 `pGAA`（GN5 `4080×3060`）。
