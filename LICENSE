@@ -1,0 +1,16 @@
+                    GNU GENERAL PUBLIC LICENSE
+                       Version 2, June 1991
+
+This repository contains mixed-license components:
+- kernel/  : GPL-2.0-only (Linux kernel driver, Device Tree, and patches).
+             See individual SPDX-License-Identifier headers and the full
+             GNU GPL v2 text at https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt
+- uefi/    : BSD-2-Clause (derived from Mu-Silicium). See uefi/LICENSE.
+- rootfs/  : MIT (systemd unit & Phosh configuration templates).
+- scripts/ : MIT.
+- docs/    : CC-BY-SA-4.0.
+
+Notice:
+No proprietary firmware, ROM images, or vendor binaries are distributed in
+this repository. Users must extract any required signed firmware blobs from
+their own legally obtained device firmware.

@@ -1,0 +1,36 @@
+# Proprietary firmware / ROMs (NEVER commit)
+*.img
+*.bin
+*.mbn
+*.fw
+*.elf
+*.mdt
+*.b[0-9][0-9]
+*.tlv
+*.ext4
+*.ext4.gz
+*.ext4.zst
+*.tar
+*.tar.gz
+*.zip
+source_rom/
+fw_vendor_ro/
+firmware/
+
+# Compiled outputs
+*.dtb
+*.dtbo
+*.o
+*.ko
+__pycache__/
+*.pyc
+Build/
+
+# Private keys & local env
+*.pem
+*.key
+*_ed25519*
+*.env
+.env
+stage2/private/
+local/

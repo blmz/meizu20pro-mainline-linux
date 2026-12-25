@@ -1,0 +1,24 @@
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = NuraBoot
+  FILE_GUID                      = 8F3C6A52-1D47-4E0B-9C2A-5B713D086EF4
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = NuraBootEntry
+
+[Sources]
+  NuraBoot.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  PrintLib
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  NuraBootLib
+
+[Protocols]
+  gEfiLoadedImageProtocolGuid
