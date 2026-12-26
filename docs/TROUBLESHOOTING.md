@@ -99,3 +99,9 @@
 - **WoWLAN 开启后 ~2 秒自动秒醒**：开启 `iw phy phy0 wowlan enable magic-packet` 后，实测 `irq 191`（`msmgpio 96`, `0000:00:00.0:wakeup`）会在入睡 ~2 秒后误唤醒整机。在 `m2391-wowlan.service` 中保持 EP WoWLAN 开启、同时将上游 `0000:00:00.0/power/wakeup` 设为 `disabled` 后，实测稳睡 `130 s` 零误唤醒且电源键 `0.496 s` 唤醒、Wi-Fi 全程稳连。
 - **`qcom-battmgr` 80% 限充静默失效**：向 `charge_control_end_threshold` 写 `80` 返回 `0` 但回读恒为 `0`。源码 `qcom_battmgr.c` 显示驱动在 `BATTMGR_CHG_CTRL_LIMIT_EN (0x48)` 失败时仍返回 `0`（不更新缓存），即 M2391 当前 ADSP 固件不接受该通用限充指令。
 - **当前策略**：保持 `sleep/suspend/hibernate/hybrid-sleep.target` 屏蔽（普通息屏**不抑制后台调度**，所有服务与 SSH 正常运行；只有进入 `s2idle` 才会冻结进程）。
+
+## 15. Phase 16：`rtc1`、视频硬解 `iris` 与线性马达 `aw8697_rtp`
+
+- **`rtc-pm8xxx` 报 `-34 (-ERANGE)`**：M2391 上 `pmk8550_sdam_2`（`spmi_sdam0`）实际仅 **128 字节**，原 `rtc-offset@bc`（`0xbc+4 = 192`）越界。改用 `allow-set-time;` 后 `rtc1` 及 `wakealarm` 正常注册；原始计数器写入被安全固件拦截，壁钟依赖 `timesyncd`。
+- **`iris` 视频固件名**：需将本机 `vendor/firmware/vpu30_4v.mbn` 放至 `/usr/lib/firmware/qcom/vpu/vpu30_4v.mbn`（不要提交专有固件至开源仓）。
+- **`aw8697` 手感像转子马达 / “咔咔”打底声**：内核默认 `CONT` 模式无升压、无短波形，起停拖尾明显；改用 `8.41V` 升压（原厂 `8.5V`，芯片上限 `10.5V`）+ 24 kHz 1 周期 RTP 短波形 + 主动反相刹车，并将增益收在 `0x4C..0x6C`（避免满幅顶到机械限位发出“咔咔”声）。寄存器经原厂 `haptic_hv.ko` 反汇编确认：`0x06 RTP_DATA`、`0x34 BSTCFG`、`0x39 DATDBG`、`0x3a BST_VOL`。

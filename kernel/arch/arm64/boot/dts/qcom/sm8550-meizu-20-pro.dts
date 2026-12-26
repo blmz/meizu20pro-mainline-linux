@@ -2161,15 +2161,10 @@
 
 /* 【A：RT rtc offset nvmem = sdam_2@bc（r26 时钟战役根治链：timesyncd+
  * polkit 之外，pmk8550_rtc 消费 offset 修正 RTC 只读漂移）】 */
+/* M2391: spmi_sdam0 size is 128B (0x80), so rtc-offset@bc returns -ERANGE (-34).
+ * Use allow-set-time so rtc-pm8xxx registers rtc1 cleanly with wake alarm support. */
 &pmk8550_rtc {
-	nvmem-cells = <&rtc_offset>;
-	nvmem-cell-names = "offset";
-};
-
-&pmk8550_sdam_2 {
-	rtc_offset: rtc-offset@bc {
-		reg = <0xbc 0x4>;
-	};
+	allow-set-time;
 };
 
 /* 【A：RT swr1/swr2 从设备 = wcd938x rx/tx slave（sdw id 0d:1170224/0d:1170223
@@ -2494,7 +2489,7 @@
 };
 
 &iris {
-	status = "disabled";
+	status = "okay";
 };
 
 &camss {
@@ -2526,7 +2521,7 @@
 };
 
 &i2c_hub_5 {
-	status = "disabled";
+	status = "okay";
 };
 
 &swr1 {

@@ -22,7 +22,9 @@ Tested on **Meizu 20 Pro (`m2391`, SM8550 / Kalama)** running `Linux 7.4.0+` + `
 | Cameras (Main + Front) | `qcom-camss` + `s5kgn5sp` + `s5kgd2sp03` | ✅ | Real RAW10 captures verified on `S5KGN5SP` (`4080×3060`, C-PHY 3-trio) & `S5KGD2SP03` (`3264×2448`, D-PHY 4-lane); dual `SY7808` flash LEDs registered |
 | Cameras (Aux 2× `JN1`) | `s5kjn1` | 🚧 | Ultrawide/tele sensors not yet enabled |
 | Camera PMICs | `pm8008i` (`i2c15`) + `pm8008j` (`i2c_hub_8`) | ✅ | M2391-specific I2C buses and LDO voltage map verified against vendor dtbo |
-| Video Encode/Decode | `&iris` disabled | 🚧 | Not yet enabled |
+| Video Encode/Decode | `qcom-iris` (`video17` dec / `video18` enc) | ✅ | H.264/HEVC/VP9/AV1 HW decode (`NV12/Q08C/P010/Q10C`) & H.264/HEVC encode; requires device-extracted `qcom/vpu/vpu30_4v.mbn` |
 | Cellular / Modem / GPS | — | 🚧 | Not yet enabled |
-| Fingerprint / NFC / UWB | — | 🚧 | Not yet enabled |
+| Haptics (Linear Motor) | `aw8697_rtp` (`@5a` on `i2c_hub_5`) | ✅ | 170 Hz X-axis LRA with 8.41V boost + 24 kHz 1-cycle RTP crisp waveforms (`tick/click/double/heavy`, tuned below knock limit); stock `aw8697` CONT mode feels soft/buzzy |
+| Hardware RTC / Wake Alarm | `rtc-pm8xxx` (`rtc1`) | ✅ | Registered with `wakealarm` (`allow-set-time;` avoids M2391 `spmi_sdam0` 128B `-ERANGE`); raw counter write locked by TZ (`EPERM`), wall clock synced via `timesyncd` |
+| Sensors (IMU / Mag / ALS / PS) | `hexagonrpcd` + `libssc` | 🚧 | All 21 sensors & factory calibrations staged from `persist`/`vendor`; Debian `hexagonrpcd 0.3.2` hits `temp.json` write loop; awaiting newer `libssc` + `hexagonrpcd` |
 | Power / Suspend (`s2idle`) | `mem_sleep=s2idle` + `WoWLAN` + watchdog drop-ins | ✅ | `s2idle` verified (`130 s`, zero spurious wakes, power-key wake, `0.28 s` suspend / `0.50 s` resume, Wi-Fi stays connected); `RP wakeup` disabled to prevent `gpio96` 2 s auto-wake; auto-suspend targets kept masked by choice (screen-off keeps background tasks running) |
