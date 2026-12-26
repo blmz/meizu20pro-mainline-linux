@@ -2204,7 +2204,8 @@
  * SPK 无复位线。主线 cs35l45.c devm_gpiod_get_optional("reset") 原生支持。
  * 【T4(2026-10-04)：RCV 自持 gpio108（原注释「wcd 独占持有」随 wcd
  * disabled 失效；flags 对拍 stock 0x01=ACTIVE_LOW 一致）。】 */
-&i2c10 {
+/* M2391: fragment@62 maps CS35L45@30/@31 to qupv3_hub_i2c2 (&i2c_hub_2, 0x988000); 0x888000 is SPI10 (UWB sr100) */
+&i2c_hub_2 {
 	clock-frequency = <400000>;
 	status = "okay";
 
@@ -2537,7 +2538,7 @@
 };
 
 &lpass_vamacro {
-	status = "disabled";
+	status = "okay";
 };
 
 &lpass_txmacro {
@@ -2558,7 +2559,7 @@
 
 / {
 	sound {
-		status = "disabled";
+		status = "okay";
 	};
 
 	wcd938x {

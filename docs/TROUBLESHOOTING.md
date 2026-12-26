@@ -82,3 +82,11 @@
 
 - **现象**：切换 Plasma Mobile 后闲置触发 `PM: suspend entry (deep)`，唤醒时 `qcom-pcie 1c00000.pcie: Timeout waiting for L2 entry! LTSSM: 0x12`，随后 `ath12k_wifi7_pci` 进入 `wmi command 16387 timeout` 循环导致 `wlp1s0` 不可用。
 - **修复（临时止血）**：在深度休眠正式适配前执行 `sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target`；重启后 `wlp1s0` 恢复正常连接。
+
+## 13. 音频功放总线与 UCM2 坑位（Phase 13–14）
+
+- **坑 1（M2391 与 M2381 总线不同）**：按 M2381 启用 `&i2c10` (`0x888000`) 会报 `geni_i2c 888000.i2c: error -ENXIO: Invalid proto 1`（M2391 上 `0x888000` 是 SPI10 / UWB `sr100`）。核对 `m2391-dtbo9.dts` `fragment@62` 后确认，`cs35l45@30` (RCV) 与 `@31` (SPK) 必须挂在 **`&i2c_hub_2` (`0x988000`, `qupv3_hub_i2c2`)**，同时 `m2391-audio-bind.sh` 须探测 `988000.i2c`。
+- **坑 2（UCM2 DMI 长名）**：M2391 的声卡长名为 `Meizu-MEIZU20Pro-m2391-meizu20pro`，需在 `/usr/share/alsa/ucm2/conf.d/sm8550/` 建立 `MEIZU20.conf` 与 `Meizu-MEIZU20Pro-m2391-meizu20pro.conf` 双符号链接，PipeWire 才能自动识别 profile。
+- **坑 3（ALSA 控件名 44 字符截断）**：`numid=67` 实际名称为 `'stream0.vol_ctrl0 MultiMedia1 Playback Volu'`（末尾无 `me`）；写全名会导致 `alsaucm` 失败并中断后续 `Mic1` 初始化。
+- **坑 4（`AMP Enable Switch` 默认关闭导致放音无声）**：直驱模式下若未在 `HiFi.conf` 打开 `'SPK AMP Enable Switch' 1` 和 `'RCV AMP Enable Switch' 1`，DAPM 中 `AMP/ASP_EN/DACPCM` 均保持 `Off`，播放完全静音（A/B 回采对比：`off` 时 `SNR=1.6×`，`on` 后 **`SNR=7665.7×`** 且无任何保护报错）。
+- **音质说明**：当前为直驱模式（绕过原厂 Halo/Protect Lite DSP 调音），功能正常但偏干涩；后续可在 PipeWire 层叠加软件 EQ/动态压限改善。

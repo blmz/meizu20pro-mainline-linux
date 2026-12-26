@@ -1,0 +1,12 @@
+[Unit]
+Description=Bind M2391 LPASS/CS35L45/SoundCard after ADSP ready
+After=local-fs.target systemd-udev-settle.service
+Before=sound.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/m2391-audio-bind.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
