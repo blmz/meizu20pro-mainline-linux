@@ -20,7 +20,9 @@ Native mainline **Linux 7.4.0+** and **Debian 13 (trixie)** ARM64 bring-up for t
 | Battery / Thermals | ✅ Working | Charging/capacity reporting, ~22–24°C idle (~5% CPU for `phoc` on GPU) |
 | Dev Stack | ✅ Working | `Node.js 20`, `Python 3.13`, `Git`, `Docker 26`, `OpenSSH`, `Phosh 0.46` (`scale = 2`) |
 | Cameras (Main + Front) | ✅ Working | **50MP Main `S5KGN5SP`** (C-PHY, `4080×3060`) & **32MP Front `S5KGD2SP03`** (D-PHY, `3264×2448`) + dual `SY7808` flash LEDs verified with real captured photos (2× `JN1` auxiliary rear sensors WIP) |
-| Audio / Cellular / Fingerprint / Deep Suspend | 🚧 WIP | Contributions welcome! |
+| Cellular 4G/5G Data & SMS | ✅ Working | `remoteproc_mpss` (`qcom,autostart-off` delayed start) + `ipa` (`ipa-imem`) + `rmtfs` + `tqftpserv` + `ModemManager` + `NetworkManager`; auto-connects LTE/5G NR on cold boot (`qmapmux0.0`, Wi-Fi priority `metric 700`), SMS storage/routes ready, single-active-slot switching supported (VoLTE/IMS audio WIP) |
+| GPS / GNSS | 🚧 WIP | `m2391-gnssd` clears factory `engine lock: all` and passes AFW gate (`MHAL`); live SV signals verified indoors (XTRA3 C injector & outdoor 3D fix pending) |
+| Audio / Fingerprint / Deep Suspend | 🚧 WIP | Contributions welcome! |
 
 ## Key Fixes Highlight
 

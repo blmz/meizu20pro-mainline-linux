@@ -22,7 +22,9 @@
 | 电源与温控 | ✅ 已验证 | 电量/充电读取正常，空闲温度约 `22–24°C`（GPU 渲染 `phoc` 仅 ~5% CPU） |
 | 开发环境 | ✅ 已验证 | `Node.js 20`、`Python 3.13`、`Git`、`Docker 26`、`OpenSSH`、`Phosh 0.46`（`scale = 2`） |
 | 摄像头（主摄 + 前摄） | ✅ 已验证 | **50MP 主摄 `S5KGN5SP`**（C-PHY，`4080×3060`）与 **32MP 前摄 `S5KGD2SP03`**（D-PHY，`3264×2448`）及双闪光灯 `SY7808` 均已实拍出清晰样张（两颗副摄 `JN1` 待适配） |
-| 音频 / 基带 / 指纹 / 深度休眠 | 🚧 待适配 | 欢迎提 PR 一起完善 |
+| 蜂窝 4G/5G 数据 & SMS | ✅ 已验证 | `remoteproc_mpss`（`qcom,autostart-off` 延时启动）+ `ipa`（`ipa-imem` 映射）+ `rmtfs` + `tqftpserv` + `ModemManager` + `NetworkManager`；冷启动自动注册并连上 LTE/5G NR（`qmapmux0.0`，Wi-Fi 优先 `metric 700`），SMS 存储/路由就绪，支持单卡切换（VoLTE/IMS 音频待适配） |
+| GPS / GNSS | 🚧 进行中 | `m2391-gnssd` 已解锁 `engine lock: all` 并通过 AFW 门控，室内已收到真实卫星信号（待补 XTRA3 C 注入工具与户外 3D 定位验证） |
+| 音频 / 指纹 / 深度休眠 | 🚧 待适配 | 欢迎提 PR 一起完善 |
 
 ## 仓库结构
 

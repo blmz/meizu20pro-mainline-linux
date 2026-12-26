@@ -1,0 +1,13 @@
+[Unit]
+Description=M2391 On-Demand QMI LOC GNSS Daemon
+After=m2391-cell-keeper.service
+Wants=m2391-cell-keeper.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/m2391-gnssd --daemon
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

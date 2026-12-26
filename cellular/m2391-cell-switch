@@ -1,0 +1,23 @@
+#!/bin/sh
+# Switch active SIM slot on M2391 (single-active-slot workaround for MM qcom-soc)
+set -eu
+SLOT="${1:-}"
+case "$SLOT" in
+    1|2) ;;
+    *) echo "Usage: $0 <1|2>"; exit 1 ;;
+esac
+OTHER=$((3 - SLOT))
+mkdir -p /var/lib/m2391-cell
+echo "$SLOT" > /var/lib/m2391-cell/active-slot
+
+echo "Powering off slot $OTHER..."
+qmicli -d qrtr://0 --uim-sim-power-off="$OTHER" || true
+sleep 2
+echo "Powering on slot $SLOT..."
+qmicli -d qrtr://0 --uim-sim-power-on="$SLOT" || true
+sleep 3
+echo "Restarting m2391-cell-keeper and ModemManager..."
+systemctl restart m2391-cell-keeper
+sleep 8
+systemctl restart ModemManager
+echo "Done. Check status with: mmcli -m any"

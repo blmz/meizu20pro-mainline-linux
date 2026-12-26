@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""m2391-cell-keeper: safe delayed modem bring-up, dynamic USIM provisioning,
+DMS offline self-healing, single-active-slot guard, and GNSS engine unlock."""
+import os
+import re
+import subprocess
+import sys
+import time
+
+LOG_PATH = "/var/log/m2391-cell-keeper.log"
+STATE_DIR = "/var/lib/m2391-cell"
+ACTIVE_SLOT_FILE = os.path.join(STATE_DIR, "active-slot")
+QMI = ["qmicli", "-d", "qrtr://0"]
+MAX_LOG_LINES = 500
+
+
+def log(msg: str) -> None:
+    line = f"{time.strftime('%m-%d %H:%M:%S')} [cell-keeper] {msg}\n"
+    try:
+        os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(line)
+        with open(LOG_PATH, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+        if len(lines) > MAX_LOG_LINES:
+            with open(LOG_PATH, "w", encoding="utf-8") as f:
+                f.writelines(lines[-MAX_LOG_LINES:])
+    except OSError:
+        pass
+    print(line, end="", flush=True)
+
+
+def run(cmd, timeout=15):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, (p.stdout or "") + (p.stderr or "")
+    except Exception as e:
+        return -1, str(e)
+
+
+def find_modem_rproc():
+    base = "/sys/class/remoteproc"
+    if not os.path.isdir(base):
+        return None
+    for name in sorted(os.listdir(base)):
+        p = os.path.join(base, name)
+        try:
+            if open(os.path.join(p, "name")).read().strip() == "modem":
+                return p
+        except OSError:
+            pass
+    return None
+
+
+def start_modem_delayed() -> None:
+    rproc = None
+    for _ in range(30):
+        rproc = find_modem_rproc()
+        if rproc:
+            break
+        time.sleep(1)
+    if not rproc:
+        log("modem remoteproc not found; continuing in wait loop")
+        return
+    st = ""
+    try:
+        st = open(os.path.join(rproc, "state")).read().strip()
+    except OSError:
+        pass
+    if st == "running":
+        log(f"modem already running ({os.path.basename(rproc)})")
+        return
+    # Avoid the 14s IPA init handshake crash window on early boot.
+    uptime = 999.0
+    try:
+        uptime = float(open("/proc/uptime").read().split()[0])
+    except Exception:
+        pass
+    wait_s = max(0.0, 28.0 - uptime)
+    if wait_s > 0:
+        log(f"waiting {wait_s:.1f}s before starting modem (uptime={uptime:.1f}s)")
+        time.sleep(wait_s)
+    try:
+        with open(os.path.join(rproc, "state"), "w") as f:
+            f.write("start\n")
+        log(f"started {os.path.basename(rproc)} (delayed, autostart-off)")
+    except OSError as e:
+        log(f"failed to start modem: {e}")
+
+
+def qmi_alive() -> bool:
+    rc, out = run(QMI + ["--dms-get-operating-mode"], timeout=12)
+    return rc == 0 and "Mode:" in out
+
+
+def get_slot_status():
+    rc, out = run(QMI + ["--uim-get-slot-status"], timeout=12)
+    if rc != 0:
+        return {}
+    slots = {}
+    cur = None
+    for line in out.splitlines():
+        m = re.match(r"^\s*Physical slot\s+(\d+):", line)
+        if m:
+            cur = int(m.group(1))
+            slots[cur] = {"present": False, "active": False}
+            continue
+        if cur is None:
+            continue
+        if "Card status: present" in line:
+            slots[cur]["present"] = True
+        if "Slot status: active" in line:
+            slots[cur]["active"] = True
+    return slots
+
+
+def get_card_info():
+    rc, out = run(QMI + ["--uim-get-card-status"], timeout=12)
+    if rc != 0:
+        return False, {}, {}
+    has_pgw = "Primary GW:   slot '" in out
+    aids = {}
+    slot_states = {}
+    cur_slot = None
+    want_aid = False
+    is_usim = False
+    for line in out.splitlines():
+        ms = re.match(r"^\s*Slot\s+\[(\d+)\]:", line)
+        if ms:
+            cur_slot = int(ms.group(1))
+            want_aid = False
+            is_usim = False
+            continue
+        if "Card state:" in line and cur_slot is not None:
+            m = re.search(r"Card state:\s*'([^']+)'", line)
+            if m:
+                slot_states[cur_slot] = m.group(1)
+            continue
+        if "Application type:" in line:
+            is_usim = "usim" in line.lower()
+            want_aid = False
+            continue
+        if is_usim and "Application ID:" in line:
+            want_aid = True
+            continue
+        if want_aid and cur_slot is not None:
+            hex_bytes = re.findall(r"[0-9A-Fa-f]{2}", line)
+            if len(hex_bytes) >= 7:
+                aids[cur_slot] = "".join(hex_bytes).upper()
+            want_aid = False
+            is_usim = False
+    return has_pgw, aids, slot_states
+
+
+def read_preferred_slot():
+    try:
+        v = open(ACTIVE_SLOT_FILE).read().strip()
+        if v in ("1", "2"):
+            return int(v)
+    except OSError:
+        pass
+    return None
+
+
+def pick_active_slot(slots):
+    pref = read_preferred_slot()
+    if pref and slots.get(pref, {}).get("present"):
+        return pref
+    for s in (1, 2):
+        if slots.get(s, {}).get("present"):
+            return s
+    return pref or 1
+
+
+def dms_dance() -> None:
+    log("DMS dance: low-power -> 8s -> online")
+    run(QMI + ["--dms-set-operating-mode=low-power"], timeout=12)
+    time.sleep(8)
+    run(QMI + ["--dms-set-operating-mode=online"], timeout=12)
+
+
+def get_dms_mode():
+    rc, out = run(QMI + ["--dms-get-operating-mode"], timeout=12)
+    if rc != 0:
+        return None
+    m = re.search(r"Mode:\s*'([^']+)'", out)
+    return m.group(1) if m else None
+
+
+def get_reg_state():
+    rc, out = run(QMI + ["--nas-get-serving-system"], timeout=12)
+    if rc != 0:
+        return None
+    m = re.search(r"Registration state:\s*'([^']+)'", out)
+    return m.group(1) if m else None
+
+
+def unlock_gnss_if_needed() -> None:
+    rc, out = run(["qrtr-lookup"], timeout=8)
+    if rc != 0 or not re.search(r"^\s*16\s+", out, re.M):
+        return
+    rc, out = run(QMI + ["--loc-get-engine-lock"], timeout=10)
+    if rc == 0 and "none" not in out.lower():
+        rc2, out2 = run(QMI + ["--loc-set-engine-lock=none"], timeout=10)
+        log(f"GNSS engine lock cleared (rc={rc2})")
+
+
+def ensure_mm_5g_preferred() -> None:
+    rc, out = run(["mmcli", "-m", "any"], timeout=10)
+    if rc != 0:
+        return
+    if "allowed: 4g, 5g; preferred: 5g" in out or "allowed: 2g, 3g, 4g, 5g; preferred: 5g" in out:
+        return
+    if "state: registered" in out or "state: connected" in out:
+        rc2, _ = run(["mmcli", "-m", "any", "--set-allowed-modes=4g|5g", "--set-preferred-mode=5g"], timeout=12)
+        if rc2 == 0:
+            log("set ModemManager mode to 4g|5g (preferred 5g)")
+
+
+def mm_info():
+    rc, out = run(["mmcli", "-m", "any", "-J"], timeout=10)
+    if rc != 0:
+        return None, None
+    try:
+        import json
+        g = json.loads(out)["modem"]["generic"]
+        return g.get("state"), g.get("primary-sim-slot")
+    except Exception:
+        return None, None
+
+
+def main() -> None:
+    os.makedirs(STATE_DIR, exist_ok=True)
+    log("service started")
+    start_modem_delayed()
+
+    for _ in range(45):
+        if qmi_alive():
+            break
+        time.sleep(4)
+    else:
+        log("QMI not alive after 180s; entering slow retry loop")
+
+    last_mm_restart = -999.0
+    gnss_unlocked = False
+    mode_5g_tried = False
+    last_provision_try = -999.0
+    inactive_powered_off = set()
+
+    while True:
+        if qmi_alive():
+            slots = get_slot_status()
+            present_slots = [s for s in (1, 2) if slots.get(s, {}).get("present")]
+            if present_slots:
+                active = pick_active_slot(slots)
+                other = 3 - active
+                has_pgw, aids, slot_states = get_card_info()
+                other_card_state = slot_states.get(other, "")
+                if slots.get(other, {}).get("active") and "power-down" not in other_card_state and other not in inactive_powered_off:
+                    log(f"powering off inactive slot {other} (active={active})")
+                    run(QMI + [f"--uim-sim-power-off={other}"], timeout=12)
+                    inactive_powered_off.add(other)
+                    time.sleep(2)
+
+                now = time.monotonic()
+                did_provision = False
+                if not has_pgw and active in aids and (now - last_provision_try > 30):
+                    last_provision_try = now
+                    aid = aids[active]
+                    rc, out = run(
+                        QMI + [f"--uim-change-provisioning-session=session-type=primary-gw-provisioning,activate=yes,slot={active},aid={aid}"],
+                        timeout=12,
+                    )
+                    log(f"provisioned slot {active} USIM (rc={rc})")
+                    time.sleep(2)
+                    dms_dance()
+                    time.sleep(10)
+                    did_provision = True
+
+                mode = get_dms_mode()
+                if mode in ("offline", "shutting-down"):
+                    log(f"DMS mode={mode} -> dance")
+                    dms_dance()
+                    time.sleep(12)
+
+                reg = get_reg_state()
+                if reg and reg not in ("registered", "not-registered-searching"):
+                    log(f"reg={reg} -> dance")
+                    dms_dance()
+                    time.sleep(12)
+
+                if not gnss_unlocked:
+                    unlock_gnss_if_needed()
+                    gnss_unlocked = True
+
+                ms, mm_slot = mm_info()
+                need_mm_restart = (
+                    did_provision
+                    or ms is None
+                    or ms == "failed"
+                    or (mm_slot is not None and str(mm_slot) != str(active))
+                )
+                if need_mm_restart and (did_provision or reg == "registered" or has_pgw):
+                    if time.monotonic() - last_mm_restart > 90:
+                        last_mm_restart = time.monotonic()
+                        log(f"ModemManager state={ms} primary_slot={mm_slot} (want={active}); restarting to rescan")
+                        run(["systemctl", "restart", "ModemManager"], timeout=25)
+                        time.sleep(22)
+                        ms, mm_slot = mm_info()
+                if not mode_5g_tried and ms in ("registered", "connected"):
+                    ensure_mm_5g_preferred()
+                    mode_5g_tried = True
+        else:
+            gnss_unlocked = False
+            inactive_powered_off.clear()
+
+        time.sleep(45)
+
+
+if __name__ == "__main__":
+    main()

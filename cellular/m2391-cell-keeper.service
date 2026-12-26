@@ -1,0 +1,13 @@
+[Unit]
+Description=M2391 Cellular Modem Bring-up and Self-Heal Keeper
+After=rmtfs.service tqftpserv.service
+Wants=rmtfs.service tqftpserv.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/m2391-cell-keeper
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -2637,7 +2637,7 @@
 };
 
 &remoteproc_mpss {
-	status = "disabled";
+	status = "okay";
 };
 
 &pm8550_flash {

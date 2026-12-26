@@ -1,0 +1,429 @@
+#!/usr/bin/env python3
+"""m2391-gnssd: QMI LOC (service 16) GNSS client for Meizu 20 Pro (m2391).
+
+Features:
+- Unlocks engine lock (none) if locked.
+- Optional XTRA3 assisted-orbit download & chunked injection (900B chunks) for fast TTFF.
+- AFW-gated registration (TLV 0x10="MHAL", TLV 0x11=1, stock low-32 mask 0xE060A24B).
+- Decodes 29-byte SV info records (GPS/GLONASS/BeiDou/Galileo/SBAS + SNR dBHz).
+- Outputs sanitized/full JSON to /run/m2391-gnss.json (mode 0600 by default for privacy)
+  with WGS-84 + GCJ-02 coordinates, accuracy, altitude, and constellation counts.
+
+Usage:
+  m2391-gnssd --xtra-only           # Download & inject XTRA3 into modem once
+  m2391-gnssd --probe 25            # Inject XTRA (if stale), run 25s session, print SANITIZED summary
+  m2391-gnssd --daemon              # On-demand lease watcher (/run/m2391-gnss.lease, TTL 10s)
+"""
+import argparse
+import ctypes
+import json
+import math
+import os
+import select
+import struct
+import subprocess
+import sys
+import time
+import urllib.request
+
+AF_QIPCRTR = 42
+SOCK_DGRAM = 2
+XTRA_URL = "http://xtra1.gpsonextra.net/xtra3grc.bin"
+XTRA_CACHE = "/var/cache/m2391-gnss/xtra3grc.bin"
+XTRA_MAX_AGE = 12 * 3600
+STATE_JSON = "/run/m2391-gnss.json"
+LEASE_FILE = "/run/m2391-gnss.lease"
+CHUNK_SIZE = 900
+
+libc = ctypes.CDLL("libc.so.6", use_errno=True)
+
+
+class SA(ctypes.Structure):
+    _fields_ = [("f", ctypes.c_uint16), ("n", ctypes.c_uint32), ("p", ctypes.c_uint32)]
+
+
+def tlv(t: int, v: bytes) -> bytes:
+    return struct.pack("<BH", t, len(v)) + v
+
+
+def parse_tlvs(body: bytes):
+    out = []
+    i = 0
+    while i + 3 <= len(body):
+        t, ll = struct.unpack_from("<BH", body, i)
+        out.append((t, body[i + 3 : i + 3 + ll]))
+        i += 3 + ll
+    return out
+
+
+def get_result(tlvs):
+    for t, v in tlvs or []:
+        if t == 0x02 and len(v) >= 4:
+            return struct.unpack_from("<HH", v, 0)
+    return None
+
+
+def find_loc():
+    out = subprocess.run(["qrtr-lookup"], capture_output=True, text=True, timeout=10).stdout
+    for line in out.splitlines()[1:]:
+        f = line.split()
+        if len(f) >= 5 and f[0] == "16":
+            return int(f[3]), int(f[4])
+    return None
+
+
+def ensure_engine_unlocked():
+    p = subprocess.run(
+        ["qmicli", "-d", "qrtr://0", "--loc-get-engine-lock"],
+        capture_output=True, text=True, timeout=10,
+    )
+    if p.returncode == 0 and "none" not in p.stdout.lower():
+        subprocess.run(
+            ["qmicli", "-d", "qrtr://0", "--loc-set-engine-lock=none"],
+            capture_output=True, text=True, timeout=10,
+        )
+        return True
+    return False
+
+
+# --- WGS-84 to GCJ-02 (China Mars datum, Krasovsky) ---
+_PI = math.pi
+_A = 6378245.0
+_EE = 0.00669342162296594323
+
+
+def _out_of_china(lat: float, lon: float) -> bool:
+    return not (72.004 <= lon <= 137.8347 and 0.8293 <= lat <= 55.8271)
+
+
+def _tlat(x: float, y: float) -> float:
+    r = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * math.sqrt(abs(x))
+    r += (20.0 * math.sin(6.0 * x * _PI) + 20.0 * math.sin(2.0 * x * _PI)) * 2.0 / 3.0
+    r += (20.0 * math.sin(y * _PI) + 40.0 * math.sin(y / 3.0 * _PI)) * 2.0 / 3.0
+    r += (160.0 * math.sin(y / 12.0 * _PI) + 320.0 * math.sin(y * _PI / 30.0)) * 2.0 / 3.0
+    return r
+
+
+def _tlon(x: float, y: float) -> float:
+    r = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * math.sqrt(abs(x))
+    r += (20.0 * math.sin(6.0 * x * _PI) + 20.0 * math.sin(2.0 * x * _PI)) * 2.0 / 3.0
+    r += (20.0 * math.sin(x * _PI) + 40.0 * math.sin(x / 3.0 * _PI)) * 2.0 / 3.0
+    r += (150.0 * math.sin(x / 12.0 * _PI) + 300.0 * math.sin(x / 30.0 * _PI)) * 2.0 / 3.0
+    return r
+
+
+def wgs84_to_gcj02(lat: float, lon: float):
+    if _out_of_china(lat, lon):
+        return lat, lon
+    dl = _tlat(lon - 105.0, lat - 35.0)
+    dg = _tlon(lon - 105.0, lat - 35.0)
+    rl = lat / 180.0 * _PI
+    mg = math.sin(rl)
+    mg = 1.0 - _EE * mg * mg
+    sm = math.sqrt(mg)
+    dl = (dl * 180.0) / ((_A * (1.0 - _EE)) / (mg * sm) * _PI)
+    dg = (dg * 180.0) / (_A / sm * math.cos(rl) * _PI)
+    return lat + dl, lon + dg
+
+
+def fetch_xtra(force=False):
+    os.makedirs(os.path.dirname(XTRA_CACHE), exist_ok=True)
+    if not force and os.path.exists(XTRA_CACHE):
+        age = time.time() - os.path.getmtime(XTRA_CACHE)
+        sz = os.path.getsize(XTRA_CACHE)
+        if age < XTRA_MAX_AGE and sz > 1000:
+            return open(XTRA_CACHE, "rb").read(), False
+    req = urllib.request.Request(XTRA_URL, headers={"User-Agent": "m2391-gnssd/1.0"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        data = resp.read()
+    if len(data) < 1000:
+        raise RuntimeError(f"XTRA download too small: {len(data)} bytes")
+    tmp = XTRA_CACHE + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, XTRA_CACHE)
+    return data, True
+
+
+class LocClient:
+    def __init__(self, node: int, port: int):
+        self.node = node
+        self.port = port
+        self.fd = libc.socket(AF_QIPCRTR, SOCK_DGRAM, 0)
+        if self.fd < 0:
+            raise OSError("AF_QIPCRTR socket failed")
+        sa = SA()
+        ln = ctypes.c_uint(12)
+        libc.getsockname(self.fd, ctypes.byref(sa), ctypes.byref(ln))
+        sa.p = 0
+        if libc.bind(self.fd, ctypes.byref(sa), 12) != 0:
+            raise OSError("AF_QIPCRTR bind failed")
+        self.tid = 1
+        self.state = {
+            "ts": 0.0,
+            "has_fix": False,
+            "session_status": None,
+            "acc_m": None,
+            "alt_m": None,
+            "wgs84": None,
+            "gcj02": None,
+            "sv_total": 0,
+            "constellations": {"GPS": 0, "GLONASS": 0, "BeiDou": 0, "Galileo": 0, "SBAS": 0},
+            "max_snr": 0.0,
+            "xtra_injected": False,
+        }
+
+    def close(self):
+        if self.fd >= 0:
+            libc.close(self.fd)
+            self.fd = -1
+
+    def _handle_ind(self, rmid: int, body: bytes):
+        if rmid == 0x24:  # POSITION_REPORT
+            d = dict(parse_tlvs(body))
+            st = struct.unpack_from("<I", d[0x01], 0)[0] if 0x01 in d and len(d[0x01]) >= 4 else None
+            lat = struct.unpack_from("<d", d[0x10], 0)[0] if 0x10 in d and len(d[0x10]) >= 8 else None
+            lon = struct.unpack_from("<d", d[0x11], 0)[0] if 0x11 in d and len(d[0x11]) >= 8 else None
+            acc = struct.unpack_from("<f", d[0x12], 0)[0] if 0x12 in d and len(d[0x12]) >= 4 else None
+            alt = struct.unpack_from("<f", d[0x16], 0)[0] if 0x16 in d and len(d[0x16]) >= 4 else None
+            self.state["ts"] = time.time()
+            self.state["session_status"] = st
+            if acc is not None and math.isfinite(acc):
+                self.state["acc_m"] = round(acc, 1)
+            if alt is not None and math.isfinite(alt):
+                self.state["alt_m"] = round(alt, 1)
+            if lat is not None and lon is not None and math.isfinite(lat) and math.isfinite(lon):
+                glat, glon = wgs84_to_gcj02(lat, lon)
+                self.state["wgs84"] = [round(lat, 6), round(lon, 6)]
+                self.state["gcj02"] = [round(glat, 6), round(glon, 6)]
+                # Treat accuracy <= 150m or session_status == 0 as real fix
+                self.state["has_fix"] = (st == 0) or (acc is not None and acc <= 150.0)
+        elif rmid == 0x25:  # GNSS_SV_INFO
+            names = {1: "GPS", 2: "Galileo", 3: "SBAS", 4: "BeiDou", 5: "GLONASS"}
+            counts = {"GPS": 0, "GLONASS": 0, "BeiDou": 0, "Galileo": 0, "SBAS": 0}
+            max_snr = 0.0
+            total = 0
+            for t, v in parse_tlvs(body):
+                if t == 0x11 and len(v) >= 1:
+                    cnt = v[0]
+                    total = cnt
+                    if cnt > 0 and len(v) - 1 == cnt * 29:
+                        for k in range(cnt):
+                            off = 1 + k * 29
+                            # Verified on M2391: off+0 u32 valid/id, off+4 u32 system, off+24 f32 SNR dBHz
+                            sys_id = struct.unpack_from("<I", v, off + 4)[0]
+                            snr = struct.unpack_from("<f", v, off + 24)[0]
+                            nm = names.get(sys_id)
+                            if nm:
+                                counts[nm] += 1
+                            if math.isfinite(snr) and 0.0 <= snr <= 99.0 and snr > max_snr:
+                                max_snr = snr
+            self.state["ts"] = time.time()
+            self.state["sv_total"] = total
+            self.state["constellations"] = counts
+            self.state["max_snr"] = round(max_snr, 1)
+
+    def req(self, mid: int, tlvs: bytes = b"", timeout: float = 5.0):
+        self.tid = (self.tid + 1) & 0xFFFF or 1
+        mytid = self.tid
+        pkt = struct.pack("<BHHH", 0, mytid, mid, len(tlvs)) + tlvs
+        dst = SA(AF_QIPCRTR, self.node, self.port)
+        libc.sendto(self.fd, pkt, len(pkt), 0, ctypes.byref(dst), ctypes.sizeof(dst))
+        dl = time.time() + timeout
+        while time.time() < dl:
+            r, _, _ = select.select([self.fd], [], [], max(0.05, dl - time.time()))
+            if not r:
+                break
+            buf = ctypes.create_string_buffer(16384)
+            src = SA()
+            sl = ctypes.c_uint(12)
+            rn = libc.recvfrom(self.fd, buf, 16384, 0, ctypes.byref(src), ctypes.byref(sl))
+            if rn < 7:
+                continue
+            raw = buf.raw[:rn]
+            flg, rtid, rmid, hl = struct.unpack_from("<BHHH", raw, 0)
+            body = raw[7 : 7 + hl]
+            if flg == 4:
+                self._handle_ind(rmid, body)
+                continue
+            if flg == 2 and rtid == mytid and rmid == mid:
+                return parse_tlvs(body)
+        return None
+
+    def wait_ind(self, target_mid: int, timeout: float = 5.0):
+        dl = time.time() + timeout
+        while time.time() < dl:
+            r, _, _ = select.select([self.fd], [], [], max(0.05, dl - time.time()))
+            if not r:
+                break
+            buf = ctypes.create_string_buffer(16384)
+            src = SA()
+            sl = ctypes.c_uint(12)
+            rn = libc.recvfrom(self.fd, buf, 16384, 0, ctypes.byref(src), ctypes.byref(sl))
+            if rn < 7:
+                continue
+            raw = buf.raw[:rn]
+            flg, rtid, rmid, hl = struct.unpack_from("<BHHH", raw, 0)
+            body = raw[7 : 7 + hl]
+            if flg == 4:
+                if rmid == target_mid:
+                    return parse_tlvs(body)
+                self._handle_ind(rmid, body)
+        return None
+
+    def inject_xtra(self, data: bytes) -> bool:
+        total = len(data)
+        parts = (total + CHUNK_SIZE - 1) // CHUNK_SIZE
+        ok_parts = 0
+        for idx in range(parts):
+            chunk = data[idx * CHUNK_SIZE : (idx + 1) * CHUNK_SIZE]
+            # QMI_LOC_INJECT_PREDICTED_ORBITS_DATA (0x35)
+            # TLV 0x01: total_size (u32), TLV 0x02: total_parts (u16), TLV 0x03: part_num (u16, 1-based)
+            # TLV 0x04: part_data (u16 len + bytes), TLV 0x10: format_type (u32, 0=XTRA)
+            payload = (
+                tlv(0x01, struct.pack("<I", total))
+                + tlv(0x02, struct.pack("<H", parts))
+                + tlv(0x03, struct.pack("<H", idx + 1))
+                + tlv(0x04, struct.pack("<H", len(chunk)) + chunk)
+                + tlv(0x10, struct.pack("<I", 0))
+            )
+            r = self.req(0x35, payload, timeout=5.0)
+            rc = get_result(r)
+            if rc != (0, 0):
+                print(f"XTRA part {idx+1}/{parts} req failed: {rc}", flush=True)
+                return False
+            ind = self.wait_ind(0x35, timeout=5.0)
+            if ind:
+                ist = dict(ind).get(0x01)
+                if ist and len(ist) >= 4 and struct.unpack_from("<I", ist, 0)[0] != 0:
+                    print(f"XTRA part {idx+1}/{parts} ind status={struct.unpack_from('<I', ist, 0)[0]}", flush=True)
+                    return False
+            ok_parts += 1
+        self.state["xtra_injected"] = (ok_parts == parts)
+        return ok_parts == parts
+
+    def register_and_start(self, sid: int = 7) -> bool:
+        r1 = self.req(
+            0x21,
+            tlv(0x01, struct.pack("<Q", 0xE060A24B))
+            + tlv(0x10, b"MHAL")
+            + tlv(0x11, struct.pack("<I", 1)),
+        )
+        if get_result(r1) != (0, 0):
+            return False
+        self.req(0x4A, tlv(0x01, struct.pack("<I", 2)))  # MSB
+        r3 = self.req(0x22, tlv(0x01, bytes([sid])))
+        return get_result(r3) == (0, 0)
+
+    def stop(self, sid: int = 7) -> None:
+        self.req(0x23, tlv(0x01, bytes([sid])))
+
+    def write_state(self) -> None:
+        tmp = STATE_JSON + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.state, f)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, STATE_JSON)
+
+    def pump(self, timeout: float = 1.0) -> None:
+        r, _, _ = select.select([self.fd], [], [], timeout)
+        if not r:
+            return
+        buf = ctypes.create_string_buffer(16384)
+        src = SA()
+        sl = ctypes.c_uint(12)
+        rn = libc.recvfrom(self.fd, buf, 16384, 0, ctypes.byref(src), ctypes.byref(sl))
+        if rn >= 7:
+            raw = buf.raw[:rn]
+            flg, rtid, rmid, hl = struct.unpack_from("<BHHH", raw, 0)
+            if flg == 4:
+                self._handle_ind(rmid, raw[7 : 7 + hl])
+
+
+def sanitized_summary(st: dict) -> str:
+    return (
+        f"has_fix={st['has_fix']} status={st['session_status']} "
+        f"acc_m={st['acc_m']} alt_m={st['alt_m']} "
+        f"sv={st['sv_total']} {st['constellations']} max_snr={st['max_snr']} dBHz "
+        f"xtra={st['xtra_injected']}"
+    )
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--xtra-only", action="store_true")
+    ap.add_argument("--force-xtra", action="store_true")
+    ap.add_argument("--probe", type=int, default=0)
+    ap.add_argument("--daemon", action="store_true")
+    args = ap.parse_args()
+
+    loc = find_loc()
+    if not loc:
+        print("QMI LOC service (16) not available", file=sys.stderr)
+        sys.exit(1)
+    unlocked = ensure_engine_unlocked()
+    if unlocked:
+        print("Cleared GNSS engine lock -> none", flush=True)
+
+    cl = LocClient(*loc)
+    try:
+        if args.xtra_only or args.probe > 0:
+            try:
+                data, downloaded = fetch_xtra(force=args.force_xtra)
+                ok = cl.inject_xtra(data)
+                print(f"XTRA {'downloaded' if downloaded else 'cached'} ({len(data)}B) inject={ok}", flush=True)
+            except Exception as e:
+                print(f"XTRA skipped/failed: {e}", flush=True)
+            if args.xtra_only:
+                return
+
+        if args.probe > 0:
+            ok = cl.register_and_start(7)
+            print(f"LOC START ok={ok}", flush=True)
+            if not ok:
+                sys.exit(2)
+            dl = time.time() + args.probe
+            last_p = 0.0
+            while time.time() < dl:
+                cl.pump(0.5)
+                cl.write_state()
+                if time.time() - last_p >= 5.0:
+                    last_p = time.time()
+                    print(" ", sanitized_summary(cl.state), flush=True)
+            cl.stop(7)
+            print("FINAL:", sanitized_summary(cl.state), flush=True)
+            return
+
+        if args.daemon:
+            active = False
+            last_xtra = 0.0
+            while True:
+                leased = False
+                try:
+                    if os.path.exists(LEASE_FILE):
+                        leased = (time.time() - os.path.getmtime(LEASE_FILE)) < 10.0
+                except OSError:
+                    pass
+                if leased and not active:
+                    if time.time() - last_xtra > XTRA_MAX_AGE:
+                        try:
+                            data, _ = fetch_xtra(False)
+                            cl.inject_xtra(data)
+                            last_xtra = time.time()
+                        except Exception:
+                            pass
+                    active = cl.register_and_start(7)
+                elif not leased and active:
+                    cl.stop(7)
+                    active = False
+                if active:
+                    cl.pump(0.5)
+                    cl.write_state()
+                else:
+                    time.sleep(0.5)
+    finally:
+        cl.close()
+
+
+if __name__ == "__main__":
+    main()
