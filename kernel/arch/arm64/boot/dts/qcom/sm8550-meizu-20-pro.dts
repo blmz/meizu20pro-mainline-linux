@@ -1317,6 +1317,7 @@
  * 2.3s 超时，保持 400kHz 最稳；同时须配合 90-m2391-touch-pm.rules 关闭
  * a90000.i2c runtime autosuspend。】 */
 &i2c4 {
+	/* 19.2MHz SE clock yields 1.067MHz/104ns t_high at 1MHz which triggers GPI DMA timeouts; 400kHz is rock-solid */
 	clock-frequency = <400000>;
 	status = "okay";
 
@@ -1328,6 +1329,7 @@
 		pinctrl-names = "default";
 
 		interrupt-parent = <&tlmm>;
+		/* Match vendor Android goodix,irq-flags = <0x02> (IRQF_TRIGGER_FALLING) */
 		interrupts = <25 IRQ_TYPE_EDGE_FALLING>;
 		reset-gpios = <&tlmm 24 GPIO_ACTIVE_LOW>;
 
@@ -1783,6 +1785,40 @@
 			};
 		};
 	};
+
+	s5kjn1sq03: camera-sensor@56 {
+		compatible = "samsung,s5kjn1";
+		reg = <0x56>;
+		status = "okay";
+
+		orientation = <1>;
+		rotation = <270>;
+
+		reset-gpios = <&tlmm 117 GPIO_ACTIVE_LOW>;
+
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&cam1_default>;
+		pinctrl-1 = <&cam1_sleep>;
+
+		clocks = <&camcc CAM_CC_MCLK1_CLK>;
+		clock-names = "mclk";
+		assigned-clocks = <&camcc CAM_CC_MCLK1_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		vddio-supply = <&pm8008j_l5>;
+		vddd-supply = <&pm8008j_l2>;
+		vdda-supply = <&pm8008j_l3>;
+		afvdd-supply = <&pm8008j_l4>;
+
+		port {
+			s5kjn1sq03_ep: endpoint {
+				link-frequencies = /bits/ 64 <700000000>;
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&csiphy2_in>;
+			};
+		};
+	};
 };
 
 /*
@@ -1895,6 +1931,40 @@
 				clock-lanes = <7>;
 				data-lanes = <0 1>;
 				/* remote-endpoint = <&csiphy1_in>; (disabled m2381 sensor) */
+			};
+		};
+	};
+
+	s5kjn1sq05: camera-sensor@2d {
+		compatible = "samsung,s5kjn1";
+		reg = <0x2d>;
+		status = "okay";
+
+		orientation = <1>;
+		rotation = <270>;
+
+		reset-gpios = <&tlmm 119 GPIO_ACTIVE_LOW>;
+
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&cam3_default>;
+		pinctrl-1 = <&cam3_sleep>;
+
+		clocks = <&camcc CAM_CC_MCLK3_CLK>;
+		clock-names = "mclk";
+		assigned-clocks = <&camcc CAM_CC_MCLK3_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		vddio-supply = <&pm8008i_l6>;
+		vddd-supply = <&pm8008j_l1>;
+		vdda-supply = <&pm8008i_l4>;
+		afvdd-supply = <&pm8008i_l7>;
+
+		port {
+			s5kjn1sq05_ep: endpoint {
+				link-frequencies = /bits/ 64 <700000000>;
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&csiphy5_in>;
 			};
 		};
 	};
@@ -2028,6 +2098,28 @@
 		csiphy3_in: endpoint {
 			data-lanes = <0 1 2>;
 			remote-endpoint = <&s5kgn5sp_ep>;
+		};
+	};
+
+	/* JN1SQ03 副摄 → CSIPHY2（stock csiphy-sd-index=2，D-PHY 4-lane） */
+	port@2 {
+		reg = <2>;
+
+		csiphy2_in: endpoint {
+			clock-lanes = <7>;
+			data-lanes = <0 1 2 3>;
+			remote-endpoint = <&s5kjn1sq03_ep>;
+		};
+	};
+
+	/* JN1SQ05 副摄 → CSIPHY5（stock csiphy-sd-index=5，D-PHY 4-lane） */
+	port@5 {
+		reg = <5>;
+
+		csiphy5_in: endpoint {
+			clock-lanes = <7>;
+			data-lanes = <0 1 2 3>;
+			remote-endpoint = <&s5kjn1sq05_ep>;
 		};
 	};
 

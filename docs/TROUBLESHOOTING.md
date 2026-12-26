@@ -115,3 +115,11 @@
   4. 由 udev 规则 `72-m2391-fastrpc-sensorspd.rules` 在 `/dev/fastrpc-adsp` 出现时自动拉起 `m2391-sensorspd.service`（前置只读挂载 `dsp_b` 到 `/mnt/dsp`）。冷启动 1 秒内 `QMI_SERVICE_SSC (400)` 稳定上线。
 - **`libssc 0.4.4` 打开光线传感器（ALS）卡死且占满 100% CPU**：`stk_stk3a7x` `ambient_light` 为 `on-change` 模式，环境亮度不变时启用后仅返回 `Message 701` 而无测量值，而 `libssc` 的 `ssc_common_wait_sync_context()` 使用 `g_main_context_iteration(..., FALSE)` 非阻塞忙等。改用异步 `ssc_sensor_*_open()` API 后 6 路传感器 `<0.1 s` 并发打开、空闲自动关闭、CPU 占用清零。
 - **指南针偏转 ~180°–200°**：未校准 `mmc56x3x` 存在较大硬铁偏置（`|B|` 达 `85 μT`）。在 `m2391-toolboxd` 中内置 8 字 3D 球面最小二乘拟合校准（保存到 `/etc/m2391-mag-cal.json`，`m2391-sensorsd` 热重载），校准后偏置 `(-2.79, -22.64, +24.57) μT`、拟合地磁场半径 **`52.72 μT`**，实测方位与参考手机一致。
+
+## 17. Phase 18：后置双 `S5KJN1` 副摄、`libcamera` 绕过、`camss` 休眠卡死与前摄偏色修复
+
+- **主线 `s5kjn1.c` 拒绝 `19.2 MHz` MCLK**：原厂 `dtbo9` 配置 `19.2 MHz`，而主线 `drivers/media/i2c/s5kjn1.c` 硬性要求 `24 MHz`（否则返回 `-EINVAL`）。SM8550 `camcc-sm8550.c` 原生支持 `24 MHz`，在 DTS 节点添加 `assigned-clock-rates = <24000000>;` 即可直接驱动两颗 `S5KJN1`（无需修改驱动源码）。
+- **启用 `iris` 后 `/dev/video0` 索引偏移**：`video0`/`video1` 被 `qcom-iris-{decoder,encoder}` 占用，`msm_vfe0_video0` 变为 `/dev/video2`；`m2391-camerad` 通过 `/sys/class/video4linux/*/name` 动态解析节点避免硬编码。
+- **`libcamera 0.4.0` `IPASoft` 未校准发散/黑屏/闪烁**：在无专属校准文件的 SM8550 传感器上，`uncalibrated.yaml` 的软 AE/AWB/LUT 会把曝光与增益拉满并造成紫绿闪烁，移除 AWB 后 LUT 会在首帧后输出纯黑，且 `StreamRole::Raw` 会静默退回 `ABGR8888`。最终改用直连 V4L2 RAW10 的独立服务 `m2391-camerad`（2×2 Bayer 超像素解码 + 黑电平 16 + 单循环灰度世界 AWB + 线性域限幅 AE + gamma `1/2.2` + `libjpeg`）配合 Qt6 双缓冲 `Image` 预览层彻底解决。
+- **快速切镜头触发 `qcom-camss` RPMh 邮箱超时黑屏**：频繁启停相机时，`camss_runtime_resume` 偶发触发 `rpmh_write_batch` 超时（`reclaiming stuck TCS 0/1` / `-110`），严重时拖住 `kwin_wayland`。在 `m2391-camerad` 中改为出流期间固定 `/sys/bus/platform/devices/acb7000.isp/power/control` 为 `on`，停止或空闲（5 s TTL）后恢复 `auto`，彻底消除竞态。
+- **前摄 `S5KGD2SP03` 画面类似红外/黑白无肤色**：驱动向 V4L2 声明 `MEDIA_BUS_FMT_SRGGB10_1X10`，但实测 4×4 像素均值证明绿色通道位于对角线，**真实传感器拜耳排列为 `GRBG`**。按 `BAYER_GRBG` 解码（并配置 `rot=90`、`mirror_x=true`）后肤色与环境色彩恢复正常。

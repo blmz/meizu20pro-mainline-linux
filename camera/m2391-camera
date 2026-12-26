@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/qml6 /usr/local/share/m2391-camera/main.qml "$@"
