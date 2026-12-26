@@ -1,0 +1,11 @@
+[Unit]
+Description=M2391 on-demand libssc sensor bridge for Toolbox
+After=m2391-sensorspd.service
+
+[Service]
+ExecStart=/usr/local/sbin/m2391-sensorsd
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

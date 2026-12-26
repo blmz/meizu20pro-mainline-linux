@@ -1,0 +1,17 @@
+[Unit]
+Description=M2391 SSC sensors session (hexagonrpcd 0.5.0 + sns_registry on ADSP)
+After=local-fs.target
+
+[Service]
+PermissionsStartOnly=true
+ExecStartPre=/usr/local/bin/m2391-dsp-mount.sh
+ExecStart=/usr/local/bin/hexagonrpcd -f /dev/fastrpc-adsp -d adsp -s -R /var/lib/droid-juicer/sensors/
+User=fastrpc
+Group=fastrpc
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

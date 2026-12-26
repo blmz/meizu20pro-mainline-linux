@@ -105,3 +105,13 @@
 - **`rtc-pm8xxx` 报 `-34 (-ERANGE)`**：M2391 上 `pmk8550_sdam_2`（`spmi_sdam0`）实际仅 **128 字节**，原 `rtc-offset@bc`（`0xbc+4 = 192`）越界。改用 `allow-set-time;` 后 `rtc1` 及 `wakealarm` 正常注册；原始计数器写入被安全固件拦截，壁钟依赖 `timesyncd`。
 - **`iris` 视频固件名**：需将本机 `vendor/firmware/vpu30_4v.mbn` 放至 `/usr/lib/firmware/qcom/vpu/vpu30_4v.mbn`（不要提交专有固件至开源仓）。
 - **`aw8697` 手感像转子马达 / “咔咔”打底声**：内核默认 `CONT` 模式无升压、无短波形，起停拖尾明显；改用 `8.41V` 升压（原厂 `8.5V`，芯片上限 `10.5V`）+ 24 kHz 1 周期 RTP 短波形 + 主动反相刹车，并将增益收在 `0x4C..0x6C`（避免满幅顶到机械限位发出“咔咔”声）。寄存器经原厂 `haptic_hv.ko` 反汇编确认：`0x06 RTP_DATA`、`0x34 BSTCFG`、`0x39 DATDBG`、`0x3a BST_VOL`。
+
+## 16. Phase 17：传感器中枢（SSC）、`libssc` 忙等与磁力计校准
+
+- **`QMI_SERVICE_SSC (400)` 不上线**：对照魅族 20（`m2381`）`pmaports` 补丁方案，向 `hexagonrpcd 0.5.0` 补齐：
+  1. `rpcd_builder.c` 映射 `sns_reg_version` 与可写 `temp.json` 兄弟节点；
+  2. `apps_std.c` 支持路径归一化（`..`）、真实可读写 `temp.json`（`fd=250`）与 `apps_std_fwrite`（`method 5`），`listener.c` 扩容 `inbufs[8192]` 并放行 `method 33`（`rename`）；
+  3. 移植最小白名单 `sns_registry` 接口（`interp4`，仅放行 `persist.vendor.sensors.enable.property{,1}` 并返回空值）。
+  4. 由 udev 规则 `72-m2391-fastrpc-sensorspd.rules` 在 `/dev/fastrpc-adsp` 出现时自动拉起 `m2391-sensorspd.service`（前置只读挂载 `dsp_b` 到 `/mnt/dsp`）。冷启动 1 秒内 `QMI_SERVICE_SSC (400)` 稳定上线。
+- **`libssc 0.4.4` 打开光线传感器（ALS）卡死且占满 100% CPU**：`stk_stk3a7x` `ambient_light` 为 `on-change` 模式，环境亮度不变时启用后仅返回 `Message 701` 而无测量值，而 `libssc` 的 `ssc_common_wait_sync_context()` 使用 `g_main_context_iteration(..., FALSE)` 非阻塞忙等。改用异步 `ssc_sensor_*_open()` API 后 6 路传感器 `<0.1 s` 并发打开、空闲自动关闭、CPU 占用清零。
+- **指南针偏转 ~180°–200°**：未校准 `mmc56x3x` 存在较大硬铁偏置（`|B|` 达 `85 μT`）。在 `m2391-toolboxd` 中内置 8 字 3D 球面最小二乘拟合校准（保存到 `/etc/m2391-mag-cal.json`，`m2391-sensorsd` 热重载），校准后偏置 `(-2.79, -22.64, +24.57) μT`、拟合地磁场半径 **`52.72 μT`**，实测方位与参考手机一致。

@@ -1,0 +1,332 @@
+--- /root/src/hexagonrpc/hexagonrpcd/rpcd_builder.c.orig	2026-12-26 14:15:21.577940456 +0800
++++ /root/src/hexagonrpc/hexagonrpcd/rpcd_builder.c	2026-12-26 14:51:21.121473405 +0800
+@@ -30,6 +30,8 @@
+ #define DSP_LIBS		"/dsp/"
+ #define SENSORS_CONFIG		"/sensors/config/"
+ #define SENSORS_REGISTRY	"/sensors/registry/"
++#define SENSORS_REG_VER		"/sensors/sns_reg_version"
++#define SENSORS_TEMP_JSON	"/sensors/temp.json"
+ #define SNS_REG_CONFIG		"/sensors/sns_reg.conf"
+ #define SYSFS_SOCINFO		"/socinfo/"
+ 
+@@ -111,7 +113,7 @@
+  */
+ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
+ {
+-	char *acdbdata, *dsp_libs, *sns_cfg, *sns_reg, *sns_reg_config, *socinfo;
++	char *acdbdata, *dsp_libs, *sns_cfg, *sns_reg, *sns_reg_ver, *sns_temp_json, *sns_reg_config, *socinfo;
+ 	size_t n_prefix;
+ 	struct hexagonfs_dirent *persist_dir, *vendor_dir, *sns_dir;
+ 
+@@ -120,6 +122,8 @@
+ 	acdbdata = malloc(n_prefix + strlen(ACDBDATA) + 1);
+ 	sns_cfg = malloc(n_prefix + strlen(SENSORS_CONFIG) + 1);
+ 	sns_reg = malloc(n_prefix + strlen(SENSORS_REGISTRY) + 1);
++	sns_reg_ver = malloc(n_prefix + strlen(SENSORS_REG_VER) + 1);
++	sns_temp_json = malloc(n_prefix + strlen(SENSORS_TEMP_JSON) + 1);
+ 	sns_reg_config = malloc(n_prefix + strlen(SNS_REG_CONFIG) + 1);
+ 	socinfo = malloc(n_prefix + strlen(SYSFS_SOCINFO) + 1);
+ 
+@@ -139,6 +143,14 @@
+ 		strcpy(sns_reg, prefix);
+ 		strcat(sns_reg, SENSORS_REGISTRY);
+ 	}
++	if (sns_reg_ver != NULL) {
++		strcpy(sns_reg_ver, prefix);
++		strcat(sns_reg_ver, SENSORS_REG_VER);
++	}
++	if (sns_temp_json != NULL) {
++		strcpy(sns_temp_json, prefix);
++		strcat(sns_temp_json, SENSORS_TEMP_JSON);
++	}
+ 
+ 	if (sns_reg_config != NULL) {
+ 		strcpy(sns_reg_config, prefix);
+@@ -162,8 +174,10 @@
+ 	 */
+ 	persist_dir = hfs_mkdir("persist", 1,
+ 				hfs_mkdir("sensors", 1,
+-					hfs_mkdir("registry", 1,
+-						hfs_map("registry", sns_reg)
++					hfs_mkdir("registry", 3,
++						hfs_map("registry", sns_reg),
++						hfs_map("sns_reg_version", sns_reg_ver),
++						hfs_map("temp.json", sns_temp_json)
+ 					)
+ 				)
+ 		      );
+@@ -173,8 +187,10 @@
+ 	 */
+ 	sns_dir = hfs_mkdir("sns", 1,
+ 			hfs_mkdir("sensors", 1,
+-				hfs_mkdir("registry", 1,
+-					hfs_map("registry", sns_reg)
++				hfs_mkdir("registry", 3,
++					hfs_map("registry", sns_reg),
++					hfs_map("sns_reg_version", sns_reg_ver),
++					hfs_map("temp.json", sns_temp_json)
+ 				)
+ 			)
+ 		  );
+--- /root/src/hexagonrpc/hexagonrpcd/apps_std.c.orig	2026-12-26 14:16:06.335995331 +0800
++++ /root/src/hexagonrpc/hexagonrpcd/apps_std.c	2026-12-26 15:07:17.046649772 +0800
+@@ -21,6 +21,7 @@
+ 
+ #include <errno.h>
+ #include <libhexagonrpc/error.h>
++#include <fcntl.h>
+ #include <stdio.h>
+ #include <stdint.h>
+ #include <string.h>
+@@ -32,6 +33,9 @@
+ #include "iobuffer.h"
+ #include "listener.h"
+ 
++static int g_temp_json_fd = -1;
++static const char g_temp_json_path[] = "/var/lib/droid-juicer/sensors/mnt/vendor/persist/sensors/registry/temp.json";
++
+ struct apps_std_ctx {
+ 	int rootfd;
+ 	int adsp_avs_cfg_dirfd;
+@@ -73,6 +77,7 @@
+ 	const uint32_t *first_in = inbufs[0].p;
+ 	int ret;
+ 
++	if (*first_in == 250) { if (g_temp_json_fd >= 0) { close(g_temp_json_fd); g_temp_json_fd = -1; } return 0; }
+ 	ret = hexagonfs_close(ctx->fds, *first_in);
+ 	if (ret) {
+ 		fprintf(stderr, "Could not close: %s\n", strerror(-ret));
+@@ -101,6 +106,13 @@
+ 	} *first_out = outbufs[0].p;
+ 	ssize_t ret;
+ 
++	if (first_in->fd == 250) {
++		ssize_t r = (g_temp_json_fd >= 0) ? read(g_temp_json_fd, outbufs[1].p, first_in->buf_size) : 0;
++		if (r < 0) return AEE_EFAILED;
++		first_out->written = (uint32_t)r;
++		first_out->is_eof = first_out->written < first_in->buf_size;
++		return 0;
++	}
+ 	ret = hexagonfs_read(ctx->fds, first_in->fd,
+ 			     first_in->buf_size, outbufs[1].p);
+ 	if (ret < 0) {
+@@ -135,6 +147,11 @@
+ 
+ 	whence = apps_std_whence_table[first_in->whence];
+ 
++	if (first_in->fd == 250) {
++		if (g_temp_json_fd < 0) return AEE_EFAILED;
++		if (lseek(g_temp_json_fd, first_in->pos, whence) < 0) return AEE_EFAILED;
++		return 0;
++	}
+ 	ret = hexagonfs_lseek(ctx->fds, first_in->fd, first_in->pos, whence);
+ 	if (ret) {
+ 		fprintf(stderr, "Could not seek stream: %s\n", strerror(-ret));
+@@ -150,6 +167,31 @@
+ 	return 0;
+ }
+ 
++static void norm_path(const char *in, char *out, size_t cap)
++{
++	char tmp[512];
++	char *parts[64];
++	int np = 0;
++	int abs = (in[0] == '/');
++	strncpy(tmp, in, sizeof(tmp) - 1);
++	tmp[sizeof(tmp) - 1] = '\0';
++	for (char *tok = strtok(tmp, "/"); tok; tok = strtok(NULL, "/")) {
++		if (!strcmp(tok, ".")) continue;
++		if (!strcmp(tok, "..")) { if (np > 0) np--; continue; }
++		if (np < 64) parts[np++] = tok;
++	}
++	size_t off = 0;
++	if (abs && off + 1 < cap) out[off++] = '/';
++	for (int i = 0; i < np; i++) {
++		if (i > 0 && off + 1 < cap) out[off++] = '/';
++		size_t l = strlen(parts[i]);
++		if (off + l >= cap) break;
++		memcpy(out + off, parts[i], l);
++		off += l;
++	}
++	out[off] = '\0';
++}
++
+ static uint32_t apps_std_fopen_with_env(void *data,
+ 					const struct fastrpc_io_buffer *inbufs,
+ 					struct fastrpc_io_buffer *outbufs)
+@@ -158,6 +200,7 @@
+ 	uint32_t *out = outbufs[0].p;
+ 	char rw_mode;
+ 	int dirfd, fd;
++	char npath[512] = "";
+ 
+ 	// The name and environment variable must also be NULL-terminated
+ 	if (((const char *) inbufs[1].p)[inbufs[1].s - 1] != 0
+@@ -167,8 +210,16 @@
+ 
+ 	rw_mode = ((const char *) inbufs[4].p)[0];
+ 	if (rw_mode == 'w' || rw_mode == 'a') {
+-		fprintf(stderr, "Tried to open %s for writing\n",
+-				(const char *) inbufs[3].p);
++		if (strstr((const char *) inbufs[3].p, "temp.json")) {
++			if (g_temp_json_fd >= 0) close(g_temp_json_fd);
++			int flags = O_RDWR | O_CREAT | (rw_mode == 'w' ? O_TRUNC : O_APPEND);
++			g_temp_json_fd = open(g_temp_json_path, flags, 0664);
++			if (g_temp_json_fd < 0) { perror("open temp.json"); return AEE_EFAILED; }
++			*out = 250;
++			return 0;
++		}
++		if (!strstr((const char *) inbufs[3].p, "cam_registry_dump.txt"))
++			fprintf(stderr, "Tried to open %s for writing\n", (const char *) inbufs[3].p);
+ 		return AEE_EUNSUPPORTED;
+ 	}
+ 
+@@ -188,11 +239,13 @@
+ 		return AEE_EFAILED;
+ 	}
+ 
+-	fd = hexagonfs_openat(ctx->fds, ctx->rootfd, dirfd, inbufs[3].p);
++	{
++		norm_path(inbufs[3].p, npath, sizeof(npath));
++		fd = hexagonfs_openat(ctx->fds, ctx->rootfd, dirfd, npath);
++	}
+ 	if (fd < 0) {
+-		fprintf(stderr, "Could not open %s: %s\n",
+-				(const char *) inbufs[3].p,
+-				strerror(errno));
++		if (strcmp(npath, "oemconfig.so") && strncmp(npath, "testsig", 7))
++			fprintf(stderr, "Could not open %s (npath=%s): %s\n", (const char *) inbufs[3].p, npath, strerror(errno));
+ 		return AEE_EFAILED;
+ 	}
+ 
+@@ -215,12 +268,14 @@
+ 	struct apps_std_ctx *ctx = data;
+ 	uint64_t *dir_out = outbufs[0].p;
+ 	int ret;
++	char npath[512] = "";
+ 
+ 	// The name must be NULL-terminated
+ 	if (((const char *) inbufs[1].p)[inbufs[1].s - 1] != 0)
+ 		return AEE_EBADPARM;
+ 
+-	ret = hexagonfs_openat(ctx->fds, ctx->rootfd, ctx->rootfd, inbufs[1].p);
++	norm_path(inbufs[1].p, npath, sizeof(npath));
++	ret = hexagonfs_openat(ctx->fds, ctx->rootfd, ctx->rootfd, npath);
+ 	if (ret < 0) {
+ 		fprintf(stderr, "Could not open %s: %s\n",
+ 				(const char *) inbufs[1].p,
+@@ -309,11 +364,13 @@
+ 	const char *pathname = inbufs[1].p;
+ 	struct stat stats;
+ 	int fd, ret;
++	char npath[512] = "";
+ 
+ 	if (((const char *) inbufs[1].p)[inbufs[1].s - 1] != 0)
+ 		return AEE_EBADPARM;
+ 
+-	fd = hexagonfs_openat(ctx->fds, ctx->rootfd, ctx->adsp_library_dirfd, pathname);
++	norm_path(pathname, npath, sizeof(npath));
++	fd = hexagonfs_openat(ctx->fds, ctx->rootfd, ctx->adsp_library_dirfd, npath);
+ 	if (fd < 0) {
+ 		fprintf(stderr, "Could not open %s: %s\n",
+ 				pathname, strerror(-fd));
+@@ -405,6 +462,25 @@
+ 	free(iface);
+ }
+ 
++extern const struct hrpc_method_def_interp4 apps_std_fwrite_def;
++
++static uint32_t apps_std_fwrite(void *data,
++				const struct fastrpc_io_buffer *inbufs,
++				struct fastrpc_io_buffer *outbufs)
++{
++	const uint32_t *first_in = inbufs[0].p;
++	struct { uint32_t written; uint32_t is_eof; } *first_out = outbufs[0].p;
++	if (*first_in == 250) {
++		if (g_temp_json_fd < 0) return AEE_EFAILED;
++		ssize_t w = write(g_temp_json_fd, inbufs[1].p, inbufs[1].s);
++		if (w < 0) { perror("write temp.json"); return AEE_EFAILED; }
++		first_out->written = (uint32_t)w;
++		first_out->is_eof = 0;
++		return 0;
++	}
++	return AEE_EUNSUPPORTED;
++}
++
+ static const struct fastrpc_function_impl apps_std_procs[] = {
+ 	{ .def = NULL, .impl = NULL, },
+ 	{ .def = NULL, .impl = NULL, },
+@@ -420,7 +496,10 @@
+ 		.def = &apps_std_fread_def,
+ 		.impl = apps_std_fread,
+ 	},
+-	{ .def = NULL, .impl = NULL, },
++	{
++		.def = &apps_std_fwrite_def,
++		.impl = apps_std_fwrite,
++	},
+ 	{ .def = NULL, .impl = NULL, },
+ 	{ .def = NULL, .impl = NULL, },
+ 	{ .def = NULL, .impl = NULL, },
+--- /root/src/hexagonrpc/hexagonrpcd/listener.c.orig	2026-12-26 14:20:23.926488119 +0800
++++ /root/src/hexagonrpc/hexagonrpcd/listener.c	2026-12-26 15:07:17.046100939 +0800
+@@ -425,7 +425,7 @@
+ 				  struct fastrpc_io_buffer **decoded)
+ {
+ 	struct fastrpc_decoder_context *ctx;
+-	char inbufs[256];
++	char inbufs[8192];
+ 	char *outbufs = NULL;
+ 	uint32_t inbufs_len;
+ 	uint32_t outbufs_len;
+@@ -447,7 +447,7 @@
+ 				  *rctx, result,
+ 				  outbufs_len, outbufs,
+ 				  rctx, handle, sc,
+-				  &inbufs_len, 256, inbufs);
++				  &inbufs_len, 8192, inbufs);
+ 	if (ret) {
+ 		if (ret == -1)
+ 			perror("Could not fetch next FastRPC message");
+@@ -457,7 +457,7 @@
+ 		goto err_free_outbufs;
+ 	}
+ 
+-	if (inbufs_len > 256) {
++	if (inbufs_len > 8192) {
+ 		fprintf(stderr, "Large (>256B) input buffers aren't implemented\n");
+ 		ret = -1;
+ 		goto err_free_outbufs;
+@@ -525,6 +525,11 @@
+ 		return 1;
+ 	}
+ 
++	if (method == 33) {
++		*result = 0;
++		*returned = NULL;
++		return 0;
++	}
+ 	if (method >= ifaces[handle]->n_procs) {
+ 		fprintf(stderr, "Unsupported method: %u (%08x)\n", method, sc);
+ 		*result = AEE_EUNSUPPORTED;
+--- /root/src/hexagonrpc/hexagonrpcd/interface/apps_std.c.orig	2026-12-26 14:20:58.902090212 +0800
++++ /root/src/hexagonrpc/hexagonrpcd/interface/apps_std.c	2026-12-26 14:21:52.202164026 +0800
+@@ -182,3 +182,18 @@
+ 	.n_inner_types = 0,
+ 	.inner_types = NULL,
+ };
++
++static struct hrpc_arg_def_interp4 apps_std_fwrite_args[] = {
++	{ HRPC_ARG_WORD, sizeof(uint32_t) },
++	{ HRPC_ARG_BLOB_SEQ, sizeof(char) },
++	{ HRPC_ARG_OUT_BLOB, sizeof(uint32_t) },
++	{ HRPC_ARG_OUT_BLOB, sizeof(uint32_t) },
++};
++
++const struct hrpc_method_def_interp4 apps_std_fwrite_def = {
++	.msg_id = 5,
++	.n_args = HRPC_ARRAY_SIZE(apps_std_fwrite_args),
++	.args = apps_std_fwrite_args,
++	.n_inner_types = 0,
++	.inner_types = NULL,
++};
