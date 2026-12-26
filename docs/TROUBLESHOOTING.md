@@ -20,10 +20,8 @@
 ## 3. Goodix GT9916 触控“只有左上角部分区域能点”且拖动拆成碎点击
 
 - **现象**：触控有中断响应，但只有局部区域有效，滑动被拆成连续 `DOWN -> UP`，且曾捕获越界坐标 `ABS_X = 1155 / 1183`（超过 `1079`）。
-- **根因**：
-  1. 原 DTS（继承自 M2381）写了 `IRQ_TYPE_EDGE_FALLING`；M2391 `dtbo-entry.9` 实际使用 `0x2008`（**`IRQ_TYPE_LEVEL_LOW`**）。
-  2. 原 DTS 写了 `touchscreen-size-x = <1080>; touchscreen-size-y = <2400>;`，而 M2391 `dtbo-entry.9` `fragment@86`（`goodix,brl-d`）与 `goodix_cfg_group.bin` 均为 **`1440×3200`**（`0x5a0 × 0xc80`）。
-- **修复**：同时改为 `IRQ_TYPE_LEVEL_LOW` 与 `touchscreen-size-x = <1440>; touchscreen-size-y = <3200>;`，全屏触控精准跟手。
+- **根因**：原 DTS 写了 `touchscreen-size-x = <1080>; touchscreen-size-y = <2400>;`，而 M2391 `dtbo-entry.9` `fragment@86`（`goodix,brl-d`）与 `goodix_cfg_group.bin` 均为 **`1440×3200`**（`0x5a0 × 0xc80`）；且供电轨误沿用了 `vreg_l14b_3p2`（M2391 实际为 **`vreg_l9b_2p9`** 2.96V）。
+- **修复**：改为 `touchscreen-size-x = <1440>; touchscreen-size-y = <3200>;` 与 `avdd-supply = <&vreg_l9b_2p9>;`。（**中断触发方式最终确认必须使用 `IRQ_TYPE_EDGE_FALLING`**，见第 11 条。）
 
 ## 4. Wi-Fi 7（WCN7850）PCIe 链路起不来
 
@@ -63,3 +61,24 @@
 - **根因 2（LDO 电压映射不同）**：`pm8008i_l3` 在 M2391 上为 **`2.2V`（GN5 `VANA`）**，`pm8008i_l4` 为 **`2.8V`（GD2 `VANA`）**，`pm8008i_l6` 为 **`1.8V`（GD2 `VIO`）**，`pm8008i_l7` 为 **`2.8V`**，`pm8008j_l1` 为 **`1.056V`**。切勿直接沿用 M2381 映射！
 - **根因 3（`v4l2-async` 阻塞）**：必须从 `&camss/ports` 移除未启用的 `m2381` 端口（`port@1`/`port@2`）及对应 `remote-endpoint`，否则 `qcom-camss` 会一直等待从而不注册 `/dev/v4l-subdev*`。
 - **抓图格式**：`qcom-camss` RDI 输出打包 RAW10：`pRAA`（GD2 `3264×2448`）与 `pGAA`（GN5 `4080×3060`）。
+
+## 11. Goodix GT9916R 停顿后滑不动/变点击 & 2.3 秒总线超时卡顿（Phase 11–12）
+
+- **现象**：
+  1. 连续滑动正常，但停顿 >1 秒后再滑时约 50%–70% 变成单帧点击（`frames=1`，`6–9 ms`）或大跳点。
+  2. 偶发整屏卡住约 `2.3 s`（`dmesg` 报 `geni_i2c a90000.i2c: geni_i2c_gpi_xfer:I2C timeout` 与 `gpi a00000.dma-controller: cmd: CH STOP completion timeout:0`）。
+- **根因**（反编译原厂 `goodix_ts.ko` 并结合 `i2c-qcom-geni.c` 实测确认）：
+  1. 原厂 `goodix_ts.ko` 的 `goodix_ts_stage2_init` 实际调用 `devm_request_threaded_irq(..., irq_flags | IRQF_ONESHOT)`，其中 `goodix,irq-flags = <0x02>` 即 **`IRQF_TRIGGER_FALLING`**（下降沿触发）；而 DTS 使用 `IRQ_TYPE_LEVEL_LOW` 导致唤醒首滑出现 `frames=1` 早抬起。
+  2. M2391 `dtbo-entry.9` `fragment@86` 的触控模拟供电轨为 **`vreg_l9b_2p9`**（2.96V），而非 `vreg_l14b_3p2`。
+  3. `a90000.i2c` 默认 `runtime autosuspend`（250 ms），需通过 `90-m2391-touch-pm.rules` 常开（`power/control=on`）。
+  4. `a90000.i2c` 硬件熔丝置位 `FIFO_IF_DISABLE=1`（强制走 GPI DMA），且 `gcc_qupv3_wrap1_s4_clk = 19.2 MHz`；在此输入时钟下设置 `clock-frequency = <1000000>` 时，`i2c-qcom-geni.c` 分频表（`div=1, t_high=2, t_cycle=18`）实际输出 **1.067 MHz / `t_high=104 ns`**（超出 FM+ 规范上限），偶发触发 2.3 s GPI DMA 超时。
+- **修复**：
+  - DTS `&i2c4`：`clock-frequency = <400000>;`、`avdd-supply = <&vreg_l9b_2p9>;`、`interrupts = <25 IRQ_TYPE_EDGE_FALLING>;`。
+  - 系统规则：部署 `rootfs/etc/udev/rules.d/90-m2391-touch-pm.rules`。
+- **实测结果**：`EDGE_FALLING` 诊断阶段 79 笔触控（含 26 笔停顿 1–30 s 后首滑）`frames=1` 与 `ZERO_STA` 均为 **0**；刷入 Phase 12（`400 kHz` + `EDGE_FALLING`）后连续运行 >1 小时、7,583 次触控中断，**0 次总线超时、0 次校验错误**。
+- **注（采样率）**：`ic_info` 显示 IC 支持 `60 / 120 / 180 / 240 Hz`（`0x9d` 命令）及游戏模式约 `400 Hz`（`0xC0` 命令）；当前默认运行在 **120 Hz**（匹配 OLED 刷新率），主线驱动暂未暴露动态调档接口。
+
+## 12. Plasma Mobile 默认自动休眠导致 Wi-Fi 掉线
+
+- **现象**：切换 Plasma Mobile 后闲置触发 `PM: suspend entry (deep)`，唤醒时 `qcom-pcie 1c00000.pcie: Timeout waiting for L2 entry! LTSSM: 0x12`，随后 `ath12k_wifi7_pci` 进入 `wmi command 16387 timeout` 循环导致 `wlp1s0` 不可用。
+- **修复（临时止血）**：在深度休眠正式适配前执行 `sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target`；重启后 `wlp1s0` 恢复正常连接。

@@ -10,8 +10,8 @@ Tested on **Meizu 20 Pro (`m2391`, SM8550 / Kalama)** running `Linux 7.4.0+` + `
 | Display | `panel-samsung-meizu20pro.c` + `msm_dpu` | ✅ | `1080×2400 @ 120Hz`, CMD-mode DSC 1.1, zero color bands |
 | Backlight | `/sys/class/backlight/ae94000.dsi.0/` | ✅ | `6..4095` hardware control (`systemd-backlight` restore unit reports non-fatal failure on boot) |
 | GPU | Adreno 740 (`3d00000.gpu` + GMU v4.1.9) | ✅ | `/dev/dri/renderD128`, Freedreno GLES2 & Turnip Vulkan ICD; requires device-signed `a740_zap.mbn` |
-| Touchscreen | `goodix_berlin_i2c` (`goodix,gt9916` / `brl-d`) | ✅ | `1440×3200` bounds, `IRQ_TYPE_LEVEL_LOW` |
-| Wi-Fi 7 | `ath12k_wifi7_pci` (WCN7850 hw2.0) | ✅ | `&pcie0_port0` requires `reset-gpios`; hold `firmware-atheros` if using newer `WCN7850` blobs |
+| Touchscreen | `goodix_berlin_i2c` (`goodix,gt9916` / `brl-d`) | ✅ | `1440×3200`, `IRQ_TYPE_EDGE_FALLING`, `vreg_l9b_2p9` (2.96V), `i2c4` 400 kHz + `90-m2391-touch-pm.rules` (runtime PM `on`); default 120 Hz scan (IC supports 60/120/180/240 Hz + ~400 Hz game boost) |
+| Wi-Fi 7 | `ath12k_wifi7_pci` (WCN7850 hw2.0) | ✅ | `&pcie0_port0` requires `reset-gpios`; hold `firmware-atheros` if using newer `WCN7850` blobs; mask `sleep/suspend.target` until deep suspend is fixed |
 | Bluetooth | `btqca` / `hci_uart` (WCN7850) | ✅ | BlueZ `5.82`, `Powered: yes` |
 | USB Gadget | USB NCM (`usb0`) | ✅ | Direct SSH over USB |
 | Buttons | `pmic_pwrkey`, `pmic_resin`, `gpio-keys` | ✅ | Power & volume buttons registered |

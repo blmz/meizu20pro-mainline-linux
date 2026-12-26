@@ -1,0 +1,2 @@
+# Keep SM8550 GENI I2C4 controller (Goodix GT9916 touchscreen) awake to avoid runtime PM timeouts
+ACTION=="add|change", SUBSYSTEM=="platform", KERNEL=="a90000.i2c", ATTR{power/control}="on"

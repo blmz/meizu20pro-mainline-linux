@@ -1310,10 +1310,12 @@
 	};
 };
 
-/* 【A：entry9 qcom,i2c-touch-active="goodix,gt9916" + goodix-berlin@5d：
- * reset 0x18=24 / irq 0x19=25 EDGE falling、1080x2400 全同。
- * avdd：stock = humu L9B ~2.96V vs 我方 l14b 3.2V（触控在用，低先验对账项
- * 台账在案）；vddio = l12b（RT L12B 1800 自洽）】 */
+/* 【A：entry9 fragment@86 qcom,i2c-touch-active="goodix,brl-d" + goodix-berlin@5d：
+ * reset 0x18=24 / irq 0x19=25（goodix,irq-flags=<0x02> = EDGE_FALLING）；
+ * 分辨率 1440x3200；avdd=vreg_l9b_2p9（2.96V）；vddio=vreg_l12b_1p8（1.8V）。
+ * 注意：19.2MHz SE 时钟下 1MHz 会产生 1.067MHz/104ns 超规脉冲导致 GPI DMA
+ * 2.3s 超时，保持 400kHz 最稳；同时须配合 90-m2391-touch-pm.rules 关闭
+ * a90000.i2c runtime autosuspend。】 */
 &i2c4 {
 	clock-frequency = <400000>;
 	status = "okay";
@@ -1326,10 +1328,10 @@
 		pinctrl-names = "default";
 
 		interrupt-parent = <&tlmm>;
-		interrupts = <25 IRQ_TYPE_LEVEL_LOW>;
+		interrupts = <25 IRQ_TYPE_EDGE_FALLING>;
 		reset-gpios = <&tlmm 24 GPIO_ACTIVE_LOW>;
 
-		avdd-supply = <&vreg_l14b_3p2>;
+		avdd-supply = <&vreg_l9b_2p9>;
 		vddio-supply = <&vreg_l12b_1p8>;
 
 		touchscreen-size-x = <1440>;
