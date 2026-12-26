@@ -90,3 +90,12 @@
 - **坑 3（ALSA 控件名 44 字符截断）**：`numid=67` 实际名称为 `'stream0.vol_ctrl0 MultiMedia1 Playback Volu'`（末尾无 `me`）；写全名会导致 `alsaucm` 失败并中断后续 `Mic1` 初始化。
 - **坑 4（`AMP Enable Switch` 默认关闭导致放音无声）**：直驱模式下若未在 `HiFi.conf` 打开 `'SPK AMP Enable Switch' 1` 和 `'RCV AMP Enable Switch' 1`，DAPM 中 `AMP/ASP_EN/DACPCM` 均保持 `Off`，播放完全静音（A/B 回采对比：`off` 时 `SNR=1.6×`，`on` 后 **`SNR=7665.7×`** 且无任何保护报错）。
 - **音质说明**：当前为直驱模式（绕过原厂 Halo/Protect Lite DSP 调音），功能正常但偏干涩；后续可在 PipeWire 层叠加软件 EQ/动态压限改善。
+
+## 14. 电源管理、`s2idle` 轻休眠与 80% 限充实测（Phase 15）
+
+- **`systemd-backlight` 启动/唤醒报 `EINVAL`**：`ae94000.dsi.0` 在唤醒瞬间拒绝 `systemd-backlight` 写回亮度。因面板初始化自带安全默认亮度且 Plasma 接管调节，执行 `systemctl mask systemd-backlight@backlight:ae94000.dsi.0.service` 后系统失败项清零。
+- **默认睡眠模式为 `deep` 导致断网**：通过 `/etc/tmpfiles.d/m2391-mem-sleep.conf` 将 `/sys/power/mem_sleep` 固定为 `s2idle`。
+- **长睡 >3 分钟崩桌面**：`s2idle` 期间 `CLOCK_MONOTONIC` 照常计时，会导致 `systemd-udevd` / `systemd-logind` 的 3 分钟看门狗在醒来瞬间触发 SIGABRT。需部署 drop-in（`WatchdogSec=0`，其余内部服务放宽 `30min`）并重启生效。
+- **WoWLAN 开启后 ~2 秒自动秒醒**：开启 `iw phy phy0 wowlan enable magic-packet` 后，实测 `irq 191`（`msmgpio 96`, `0000:00:00.0:wakeup`）会在入睡 ~2 秒后误唤醒整机。在 `m2391-wowlan.service` 中保持 EP WoWLAN 开启、同时将上游 `0000:00:00.0/power/wakeup` 设为 `disabled` 后，实测稳睡 `130 s` 零误唤醒且电源键 `0.496 s` 唤醒、Wi-Fi 全程稳连。
+- **`qcom-battmgr` 80% 限充静默失效**：向 `charge_control_end_threshold` 写 `80` 返回 `0` 但回读恒为 `0`。源码 `qcom_battmgr.c` 显示驱动在 `BATTMGR_CHG_CTRL_LIMIT_EN (0x48)` 失败时仍返回 `0`（不更新缓存），即 M2391 当前 ADSP 固件不接受该通用限充指令。
+- **当前策略**：保持 `sleep/suspend/hibernate/hybrid-sleep.target` 屏蔽（普通息屏**不抑制后台调度**，所有服务与 SSH 正常运行；只有进入 `s2idle` 才会冻结进程）。

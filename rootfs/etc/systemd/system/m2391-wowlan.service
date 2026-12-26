@@ -1,0 +1,13 @@
+[Unit]
+Description=Configure WCN7850 WoWLAN magic-packet and suppress spurious PCIe root-port wake
+After=network.target NetworkManager.service
+Wants=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/iw phy phy0 wowlan enable magic-packet
+ExecStart=/bin/sh -c '[ -w /sys/bus/pci/devices/0000:00:00.0/power/wakeup ] && echo disabled > /sys/bus/pci/devices/0000:00:00.0/power/wakeup || true'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

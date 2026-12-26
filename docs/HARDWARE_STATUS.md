@@ -8,14 +8,14 @@ Tested on **Meizu 20 Pro (`m2391`, SM8550 / Kalama)** running `Linux 7.4.0+` + `
 | RAM | LPDDR5X | ✅ | ~10 GiB visible |
 | Storage | UFS 4.0 (`/dev/sda22`) | ✅ | Expanded ext4 rootfs (~222 GiB usable) |
 | Display | `panel-samsung-meizu20pro.c` + `msm_dpu` | ✅ | `1080×2400 @ 120Hz`, CMD-mode DSC 1.1, zero color bands |
-| Backlight | `/sys/class/backlight/ae94000.dsi.0/` | ✅ | `6..4095` hardware control (`systemd-backlight` restore unit reports non-fatal failure on boot) |
+| Backlight | `/sys/class/backlight/ae94000.dsi.0/` | ✅ | `6..4095` hardware control managed by Plasma; `systemd-backlight@backlight:ae94000.dsi.0.service` masked to avoid wake-time `EINVAL` (`0` failed units) |
 | GPU | Adreno 740 (`3d00000.gpu` + GMU v4.1.9) | ✅ | `/dev/dri/renderD128`, Freedreno GLES2 & Turnip Vulkan ICD; requires device-signed `a740_zap.mbn` |
 | Touchscreen | `goodix_berlin_i2c` (`goodix,gt9916` / `brl-d`) | ✅ | `1440×3200`, `IRQ_TYPE_EDGE_FALLING`, `vreg_l9b_2p9` (2.96V), `i2c4` 400 kHz + `90-m2391-touch-pm.rules` (runtime PM `on`); default 120 Hz scan (IC supports 60/120/180/240 Hz + ~400 Hz game boost) |
 | Wi-Fi 7 | `ath12k_wifi7_pci` (WCN7850 hw2.0) | ✅ | `&pcie0_port0` requires `reset-gpios`; hold `firmware-atheros` if using newer `WCN7850` blobs; mask `sleep/suspend.target` until deep suspend is fixed |
 | Bluetooth | `btqca` / `hci_uart` (WCN7850) | ✅ | BlueZ `5.82`, `Powered: yes` |
 | USB Gadget | USB NCM (`usb0`) | ✅ | Direct SSH over USB |
 | Buttons | `pmic_pwrkey`, `pmic_resin`, `gpio-keys` | ✅ | Power & volume buttons registered |
-| Battery / Charging | `qcom-battmgr-bat` | ✅ | Capacity, voltage, current, charging status |
+| Battery / Charging | `qcom-battmgr-bat` | ✅ | Capacity, voltage, current, charging status (`charge_control_end_threshold` silently rejected by M2391 ADSP firmware; reads back `0`) |
 | Thermals | 37 thermal zones | ✅ | ~22–24°C idle with GPU-accelerated Phosh |
 | Containers | cgroups v2, namespaces, `dockerd` | ✅ | Docker `26.1.5` verified |
 | Audio | `cs35l45` (`@30/@31` on `i2c_hub_2`) + `lpass_vamacro` + `snd_soc_sc8280xp` | ✅ | Dual speaker + dual DMIC verified via PipeWire (`MEIZU20`); direct-drive mode (no DSP EQ tuning yet, requires device-specific `cs35l45-*.{wmfw,bin}` extracted from stock vendor image) |
@@ -25,4 +25,4 @@ Tested on **Meizu 20 Pro (`m2391`, SM8550 / Kalama)** running `Linux 7.4.0+` + `
 | Video Encode/Decode | `&iris` disabled | 🚧 | Not yet enabled |
 | Cellular / Modem / GPS | — | 🚧 | Not yet enabled |
 | Fingerprint / NFC / UWB | — | 🚧 | Not yet enabled |
-| Panel Power Gating / Deep Suspend | `display_panel_vdd/vddio/vci` | 🚧 | Currently kept `regulator-always-on;` for stability |
+| Power / Suspend (`s2idle`) | `mem_sleep=s2idle` + `WoWLAN` + watchdog drop-ins | ✅ | `s2idle` verified (`130 s`, zero spurious wakes, power-key wake, `0.28 s` suspend / `0.50 s` resume, Wi-Fi stays connected); `RP wakeup` disabled to prevent `gpio96` 2 s auto-wake; auto-suspend targets kept masked by choice (screen-off keeps background tasks running) |
