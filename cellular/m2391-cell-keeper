@@ -205,28 +205,37 @@ def unlock_gnss_if_needed() -> None:
         log(f"GNSS engine lock cleared (rc={rc2})")
 
 
-def ensure_mm_5g_preferred() -> None:
-    rc, out = run(["mmcli", "-m", "any"], timeout=10)
+def ensure_mm_5g_preferred() -> bool:
+    rc, out = run(["mmcli", "-m", "any", "-J"], timeout=10)
     if rc != 0:
-        return
-    if "allowed: 4g, 5g; preferred: 5g" in out or "allowed: 2g, 3g, 4g, 5g; preferred: 5g" in out:
-        return
-    if "state: registered" in out or "state: connected" in out:
+        return False
+    try:
+        import json
+        g = json.loads(out).get("modem", {}).get("generic", {})
+    except Exception:
+        return False
+    state = g.get("state")
+    cur_modes = g.get("current-modes") or ""
+    if "allowed: 4g, 5g; preferred: 5g" in cur_modes or "allowed: 2g, 3g, 4g, 5g; preferred: 5g" in cur_modes:
+        return True
+    if state in ("registered", "connected"):
         rc2, _ = run(["mmcli", "-m", "any", "--set-allowed-modes=4g|5g", "--set-preferred-mode=5g"], timeout=12)
         if rc2 == 0:
             log("set ModemManager mode to 4g|5g (preferred 5g)")
+            return True
+    return False
 
 
 def mm_info():
     rc, out = run(["mmcli", "-m", "any", "-J"], timeout=10)
     if rc != 0:
-        return None, None
+        return None, None, None
     try:
         import json
         g = json.loads(out)["modem"]["generic"]
-        return g.get("state"), g.get("primary-sim-slot")
+        return g.get("state"), g.get("primary-sim-slot"), g.get("sim")
     except Exception:
-        return None, None
+        return None, None, None
 
 
 def main() -> None:
@@ -242,10 +251,16 @@ def main() -> None:
         log("QMI not alive after 180s; entering slow retry loop")
 
     last_mm_restart = -999.0
+    mm_restart_attempts = 0
+    mm_cap_logged = False
+    mm_healthy_logged = False
+    last_active_slot = None
     gnss_unlocked = False
     mode_5g_tried = False
     last_provision_try = -999.0
     inactive_powered_off = set()
+    MAX_MM_RESTARTS = 5
+    MM_HEALTHY_STATES = ("enabling", "enabled", "searching", "registered", "connecting", "connected")
 
     while True:
         if qmi_alive():
@@ -253,6 +268,15 @@ def main() -> None:
             present_slots = [s for s in (1, 2) if slots.get(s, {}).get("present")]
             if present_slots:
                 active = pick_active_slot(slots)
+                slot_changed = last_active_slot is not None and active != last_active_slot
+                if slot_changed:
+                    log(f"active slot changed {last_active_slot} -> {active}; resetting ModemManager restart budget")
+                    mm_restart_attempts = 0
+                    mm_cap_logged = False
+                    mm_healthy_logged = False
+                    mode_5g_tried = False
+                last_active_slot = active
+
                 other = 3 - active
                 has_pgw, aids, slot_states = get_card_info()
                 other_card_state = slot_states.get(other, "")
@@ -276,6 +300,8 @@ def main() -> None:
                     dms_dance()
                     time.sleep(10)
                     did_provision = True
+                    mm_restart_attempts = 0
+                    mm_cap_logged = False
 
                 mode = get_dms_mode()
                 if mode in ("offline", "shutting-down"):
@@ -293,23 +319,46 @@ def main() -> None:
                     unlock_gnss_if_needed()
                     gnss_unlocked = True
 
-                ms, mm_slot = mm_info()
+                ms, mm_slot, mm_sim = mm_info()
+                mm_healthy = ms in MM_HEALTHY_STATES
+                if ms in ("registered", "connected"):
+                    if mm_restart_attempts > 0 or mm_cap_logged or not mm_healthy_logged:
+                        log(f"ModemManager healthy (state={ms} reported_slot={mm_slot} want={active} sim={mm_sim}); not restarting")
+                        mm_healthy_logged = True
+                    mm_restart_attempts = 0
+                    mm_cap_logged = False
+
+                # Note: on qcom-soc, ModemManager may report primary-sim-slot="2" even when
+                # slot 1 is active and connected on 5G; never restart MM if it is already healthy.
+                slot_mismatch = (
+                    mm_slot is not None
+                    and str(mm_slot) != str(active)
+                    and not mm_healthy
+                )
                 need_mm_restart = (
                     did_provision
+                    or slot_changed
                     or ms is None
                     or ms == "failed"
-                    or (mm_slot is not None and str(mm_slot) != str(active))
+                    or slot_mismatch
                 )
-                if need_mm_restart and (did_provision or reg == "registered" or has_pgw):
-                    if time.monotonic() - last_mm_restart > 90:
+                if need_mm_restart and (did_provision or slot_changed or reg == "registered" or has_pgw):
+                    cooldown = min(600.0, 90.0 * (2 ** min(mm_restart_attempts, 3)))
+                    if mm_restart_attempts >= MAX_MM_RESTARTS:
+                        if not mm_cap_logged:
+                            log(f"ModemManager restart cap ({MAX_MM_RESTARTS}) reached (state={ms} reported_slot={mm_slot} want={active}); pausing automatic restarts")
+                            mm_cap_logged = True
+                    elif time.monotonic() - last_mm_restart > cooldown:
                         last_mm_restart = time.monotonic()
-                        log(f"ModemManager state={ms} primary_slot={mm_slot} (want={active}); restarting to rescan")
+                        mm_restart_attempts += 1
+                        mm_healthy_logged = False
+                        log(f"ModemManager state={ms} primary_slot={mm_slot} (want={active}); restarting to rescan (attempt {mm_restart_attempts}/{MAX_MM_RESTARTS}, cooldown={int(cooldown)}s)")
                         run(["systemctl", "restart", "ModemManager"], timeout=25)
                         time.sleep(22)
-                        ms, mm_slot = mm_info()
+                        ms, mm_slot, mm_sim = mm_info()
                 if not mode_5g_tried and ms in ("registered", "connected"):
-                    ensure_mm_5g_preferred()
-                    mode_5g_tried = True
+                    if ensure_mm_5g_preferred():
+                        mode_5g_tried = True
         else:
             gnss_unlocked = False
             inactive_powered_off.clear()

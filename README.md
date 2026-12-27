@@ -22,9 +22,11 @@
 | 电源与温控 | ✅ 已验证 | 电量/充电读取正常，空闲温度约 `22–24°C`（GPU 渲染 `phoc` 仅 ~5% CPU） |
 | 开发环境 | ✅ 已验证 | `Node.js 20`、`Python 3.13`、`Git`、`Docker 26`、`OpenSSH`、`Phosh 0.46`（`scale = 2`） |
 | 摄像头（主摄 + 前摄） | ✅ 已验证 | **50MP 主摄 `S5KGN5SP`**（C-PHY，`4080×3060`）与 **32MP 前摄 `S5KGD2SP03`**（D-PHY，`3264×2448`）及双闪光灯 `SY7808` 均已实拍出清晰样张（两颗副摄 `JN1` 待适配） |
-| 蜂窝 4G/5G 数据 & SMS | ✅ 已验证 | `remoteproc_mpss`（`qcom,autostart-off` 延时启动）+ `ipa`（`ipa-imem` 映射）+ `rmtfs` + `tqftpserv` + `ModemManager` + `NetworkManager`；冷启动自动注册并连上 LTE/5G NR（`qmapmux0.0`，Wi-Fi 优先 `metric 700`），SMS 存储/路由就绪，支持单卡切换（VoLTE/IMS 音频待适配） |
+| 蜂窝 4G/5G 数据 & SMS | ✅ 已验证 | `remoteproc_mpss`（`qcom,autostart-off` 延时启动）+ `ipa`（`ipa-imem` 映射）+ `rmtfs` + `tqftpserv` + `ModemManager` + `NetworkManager`；冷启动自动注册并连上 LTE/5G NR（`qmapmux0.0`，Wi-Fi 优先 `metric 700`），已修复 `m2391-cell-keeper` 误重启 `ModemManager` 循环 |
+| 自适应横屏旋转 | ✅ 已验证 | `m2391-sensorproxy`（纯 C + `libssc` 加速度计 + `GDBus`）导出 `net.hadess.SensorProxy`，配合 Plasma Mobile / KWin `autoRotation: "Always"` 流畅横竖屏切换 |
+| 视频硬解播放 | ✅ 已验证 | `qcom-iris`（`v4l2m2m-copy`）+ `Haruna` / `mpv`，实测硬解 `2560×1440 @ 60fps` H.264 |
 | GPS / GNSS | 🚧 进行中 | `m2391-gnssd` 已解锁 `engine lock: all` 并通过 AFW 门控，室内已收到真实卫星信号（待补 XTRA3 C 注入工具与户外 3D 定位验证） |
-| 音频 / 指纹 / 深度休眠 | 🚧 待适配 | 欢迎提 PR 一起完善 |
+| 指纹 / 深度休眠 | 🚧 待适配 | 欢迎提 PR 一起完善 |
 
 ## 仓库结构
 
@@ -56,7 +58,7 @@ meizu20pro-mainline-linux/
 
 1. 阅读 [docs/BUILD_AND_FLASH.md](docs/BUILD_AND_FLASH.md)，在 Linux / WSL2 中拉取上游 `linux-mobile-ports` 与 `Mu-Silicium` 并应用本仓库补丁与源码。
 2. 阅读 [docs/FIRMWARE_EXTRACTION.md](docs/FIRMWARE_EXTRACTION.md)，使用 `scripts/extract-firmware.sh` 从**你自己的**魅族 20 Pro 官方 ROM 中只读提取签名固件（尤其是 `a740_zap.mbn`）。
-3. **只刷写 B 槽（`boot_b` / `recovery_b`）**，保留 A 槽原厂/Android 系统作为随时可退回的救命槽。
+3. **只刷写 B 槽（`boot_b` / `recovery_b`）**，保留 A 槽原厂/Android 系统作为随时可退回的救命槽。**切勿在 M2391 上执行 `qbootctl -s` 切槽**（详见 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) 第 18 节），切槽统一使用 `fastboot set_active`。
 4. 安装 Debian 13 ARM64 与 Phosh 桌面，套用 `rootfs/` 下的服务配置即可进入 120Hz GPU 加速手机桌面。
 
 ## 踩过的 4 个核心大坑（精华速览）

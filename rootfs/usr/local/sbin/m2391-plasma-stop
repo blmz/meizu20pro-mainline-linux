@@ -1,0 +1,10 @@
+#!/bin/sh
+if [ -S /run/user/1000/bus ]; then
+  su -s /bin/sh m2391 -c 'XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus systemctl --user stop plasma-workspace-wayland.target plasma-workspace.target plasma-core.target plasma-plasmashell.service plasma-kwin_wayland.service plasma-powerdevil.service' >/dev/null 2>&1 || true
+fi
+sleep 1
+pkill -u m2391 -x kscreenlocker_greet >/dev/null 2>&1 || true
+pkill -u m2391 -x plasmashell >/dev/null 2>&1 || true
+pkill -u m2391 -x kwin_wayland >/dev/null 2>&1 || true
+pkill -u m2391 -x kwin_wayland_wrapper >/dev/null 2>&1 || true
+exit 0

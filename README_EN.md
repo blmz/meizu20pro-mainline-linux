@@ -6,6 +6,8 @@ Native mainline **Linux 7.4.0+** and **Debian 13 (trixie)** ARM64 bring-up for t
 
 > **Legal Notice**: This repository contains **NO proprietary firmware blobs, ROM images, or vendor binaries**. Users must extract any required signed firmware files from their own legally obtained Meizu 20 Pro firmware. This project is not affiliated with Meizu, Qualcomm, or Samsung. Flashing carries risk of data loss or bricking — always keep Slot A untouched as a fallback.
 
+> **Warning**: Never run `qbootctl -s` on M2391 to switch slots (it only swaps 11 of 28 A/B GPT Type GUID pairs and breaks both slots with `ValidateSlotGuids` errors). Always use `fastboot set_active <a|b>`. `qbootctl -m` is safe.
+
 ## Verified Hardware Status
 
 | Subsystem | Status | Notes |
@@ -20,9 +22,11 @@ Native mainline **Linux 7.4.0+** and **Debian 13 (trixie)** ARM64 bring-up for t
 | Battery / Thermals | ✅ Working | Charging/capacity reporting, ~22–24°C idle (~5% CPU for `phoc` on GPU) |
 | Dev Stack | ✅ Working | `Node.js 20`, `Python 3.13`, `Git`, `Docker 26`, `OpenSSH`, `Phosh 0.46` (`scale = 2`) |
 | Cameras (Main + Front) | ✅ Working | **50MP Main `S5KGN5SP`** (C-PHY, `4080×3060`) & **32MP Front `S5KGD2SP03`** (D-PHY, `3264×2448`) + dual `SY7808` flash LEDs verified with real captured photos (2× `JN1` auxiliary rear sensors WIP) |
-| Cellular 4G/5G Data & SMS | ✅ Working | `remoteproc_mpss` (`qcom,autostart-off` delayed start) + `ipa` (`ipa-imem`) + `rmtfs` + `tqftpserv` + `ModemManager` + `NetworkManager`; auto-connects LTE/5G NR on cold boot (`qmapmux0.0`, Wi-Fi priority `metric 700`), SMS storage/routes ready, single-active-slot switching supported (VoLTE/IMS audio WIP) |
+| Cellular 4G/5G Data & SMS | ✅ Working | `remoteproc_mpss` (`qcom,autostart-off` delayed start) + `ipa` (`ipa-imem`) + `rmtfs` + `tqftpserv` + `ModemManager` + `NetworkManager`; auto-connects LTE/5G NR on cold boot (`qmapmux0.0`, Wi-Fi priority `metric 700`); fixed `m2391-cell-keeper` MM restart loop |
+| Auto-Rotation | ✅ Working | `m2391-sensorproxy` (pure C + accel-only `libssc` + `GDBus`) exports `net.hadess.SensorProxy` for Plasma Mobile / KWin (`autoRotation: "Always"`) |
+| Video HW Decode | ✅ Working | `qcom-iris` (`v4l2m2m-copy`) + `Haruna` / `mpv`, verified with `2560×1440 @ 60fps` H.264 |
 | GPS / GNSS | 🚧 WIP | `m2391-gnssd` clears factory `engine lock: all` and passes AFW gate (`MHAL`); live SV signals verified indoors (XTRA3 C injector & outdoor 3D fix pending) |
-| Audio / Fingerprint / Deep Suspend | 🚧 WIP | Contributions welcome! |
+| Fingerprint / Deep Suspend | 🚧 WIP | Contributions welcome! |
 
 ## Key Fixes Highlight
 

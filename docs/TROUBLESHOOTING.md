@@ -123,3 +123,24 @@
 - **`libcamera 0.4.0` `IPASoft` 未校准发散/黑屏/闪烁**：在无专属校准文件的 SM8550 传感器上，`uncalibrated.yaml` 的软 AE/AWB/LUT 会把曝光与增益拉满并造成紫绿闪烁，移除 AWB 后 LUT 会在首帧后输出纯黑，且 `StreamRole::Raw` 会静默退回 `ABGR8888`。最终改用直连 V4L2 RAW10 的独立服务 `m2391-camerad`（2×2 Bayer 超像素解码 + 黑电平 16 + 单循环灰度世界 AWB + 线性域限幅 AE + gamma `1/2.2` + `libjpeg`）配合 Qt6 双缓冲 `Image` 预览层彻底解决。
 - **快速切镜头触发 `qcom-camss` RPMh 邮箱超时黑屏**：频繁启停相机时，`camss_runtime_resume` 偶发触发 `rpmh_write_batch` 超时（`reclaiming stuck TCS 0/1` / `-110`），严重时拖住 `kwin_wayland`。在 `m2391-camerad` 中改为出流期间固定 `/sys/bus/platform/devices/acb7000.isp/power/control` 为 `on`，停止或空闲（5 s TTL）后恢复 `auto`，彻底消除竞态。
 - **前摄 `S5KGD2SP03` 画面类似红外/黑白无肤色**：驱动向 V4L2 声明 `MEDIA_BUS_FMT_SRGGB10_1X10`，但实测 4×4 像素均值证明绿色通道位于对角线，**真实传感器拜耳排列为 `GRBG`**。按 `BAYER_GRBG` 解码（并配置 `rot=90`、`mirror_x=true`）后肤色与环境色彩恢复正常。
+
+## 18. Phase 20：桌面冻结根治、双槽 GPT 修复、视频硬解与自适应横屏旋转
+
+- **`plasmashell` / `kscreenlocker_greet` 占满 100% CPU 与 ~1.6 GB 内存冻结**：
+  - **根因**：`qcom-soc` 下 `ModemManager` 在卡槽 1 已联网 5G 时仍可能上报 `primary-sim-slot: "2"`；旧版 `m2391-cell-keeper` 误判槽位不一致并每 ~112 秒重启一次 `ModemManager`（累计 351 次），每次重启均在 `plasmashell` 与 `kscreenlocker_greet` 中触发 QML `NotificationCard.qml:172` 与 `ModemManager::Sim` 空指针异常并持续泄漏内存。
+  - **修复**：
+    1. 更新 `cellular/m2391-cell-keeper`：`state` 处于健康状态时**绝不**因 `primary-sim-slot` 不一致重启 `ModemManager`；引入指数退避（`90s → 180s → 360s → 600s`）与 `MAX_MM_RESTARTS = 5` 上限，并将 `ensure_mm_5g_preferred()` 改为解析 `mmcli -J` JSON。
+    2. 部署 `rootfs/etc/systemd/system/m2391-plasma.service`、`rootfs/usr/local/sbin/m2391-plasma-stop` 与 `rootfs/etc/systemd/user/*.d/`（`MemoryHigh`/`MemoryMax` 保护 + `POWERDEVIL_NO_DDCUTIL=1`），并在 `~/.config/kscreenlockerrc` 关闭自动锁屏（`Autolock=false`、`LockOnResume=false`、`Timeout=0`）。
+- **高危警告：严禁在 M2391 上执行 `qbootctl -s` 切槽**：
+  - **现象**：运行 `qbootctl -s b` 后，关机冷启动或重启直接进入 Fastboot 并报 `fastboot-reason: avb`，A/B 双槽与 Recovery 均无法启动（UEFI `logfs` 提示 `ValidateSlotGuids: BootableSlot _a does not have valid guids`）。
+  - **根因**：M2391 的 LUN 4（`/dev/sde`）共有 **28 对** A/B 分区，而 `qbootctl -s` 仅交换了其中 11 对的 Type GUID，导致另外 17 对仍指向旧槽并破坏 ABL 槽位校验。
+  - **规避与修复**：切换活动槽位**统一使用 `fastboot set_active <a|b>`**（由魅族 ABL 完整同步全部 28 对 GUID 及 UFS Boot LUN）；`qbootctl -m`（仅标记 `successful=1`）可安全使用。若不慎触发，需在 EDL 9008 模式下备份并还原被交换的 11 对 Type GUID，启动进另一槽后再用 `fastboot set_active` 切回。
+- **`qbootctl.service` 冷启动竞态报错**：
+  - **现象**：冷启动时 `qbootctl.service` 报 `Failed to resolve path for boot_b`。
+  - **修复**：部署 `rootfs/etc/systemd/system/qbootctl.service.d/10-wait-udev.conf` 等待 `systemd-udev-settle.service` 与 `/dev/disk/by-partlabel/boot_b` 就绪。
+- **自适应横屏旋转（`net.hadess.SensorProxy` + KWin）**：
+  - Debian 的 `iio-sensor-proxy` 不支持 Qualcomm `libssc`，且 KWin 6.3 与 `plasma-mobile` 的旋转插件均通过 `libQt6Sensors` 调用 `net.hadess.SensorProxy`。
+  - 新增纯 C 轻量级守护进程 `sensors/sensorproxy/m2391-sensorproxy.c`（仅 ~7.6 MB 内存 / ~0.3% CPU）：通过 `libssc` 单独打开加速度计（实测与 `m2391-sensorsd` 并发无冲突），内置 EMA 低通滤波、350 ms 防抖、平放死区与默认关闭 180° 倒置竖屏（可通过 `/etc/m2391-sensorproxy.conf` 校准轴向与阈值）。
+  - 注意：KWin 默认 `kwinoutputconfig.json` 中 `autoRotation` 为 `"InTabletMode"`，而 M2391 上 `tabletMode` 为 `false`；必须将其改为 **`"Always"`** 才会实际触发横竖屏旋转。
+- **视频硬解播放（`Haruna` + `mpv`）**：
+  - 安装 `haruna` 后，在 `~/.config/mpv/mpv.conf` 写入 `hwdec=v4l2m2m-copy`、`vo=gpu-next`，在 `~/.config/haruna/haruna.conf` `[Playback]` 写入 `UseHWDecoding=true` 与 `HWDecoding=v4l2m2m-copy`，实测 `qcom-iris` 可正常硬解播放 `2560×1440 @ 60fps` H.264。
